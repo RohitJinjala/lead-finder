@@ -48,13 +48,25 @@ export async function scoreUnscored(
 
   for (const lead of leads as Array<{ id: string; module: string; source: string; source_url: string; title: string; body: string; search_profile_id: string | null }>) {
     try {
-      // Load model chain for this module
-      const { data: models } = await supabase
+      // Load model chain for this module (fall back to any enabled model if none set for this module)
+      let { data: models } = await supabase
         .from('model_chain')
         .select('*')
         .eq('module', lead.module)
         .eq('enabled', true)
         .order('priority', { ascending: true });
+
+      if (!models || models.length === 0) {
+        const { data: fallbackModels } = await supabase
+          .from('model_chain')
+          .select('*')
+          .eq('enabled', true)
+          .order('priority', { ascending: true });
+        if (fallbackModels && fallbackModels.length > 0) {
+          console.log(`[scorer] No models for module ${lead.module}, falling back to other configured models.`);
+          models = fallbackModels;
+        }
+      }
 
       if (!models || models.length === 0) {
         console.warn(`[scorer] No models for module ${lead.module}, skipping lead ${lead.id}`);
@@ -69,7 +81,7 @@ export async function scoreUnscored(
       const deps: RouterDependencies = {
         getSecret: (name) => getSecret(supabase, name),
         getModelStatus: async (modelId) => {
-          const { data } = await supabase.from('model_status').select('*').eq('model_id', modelId).single();
+          const { data } = await supabase.from('model_status').select('*').eq('model_id', modelId).maybeSingle();
           return data ?? null;
         },
         updateModelStatus: async (modelId, update) => {

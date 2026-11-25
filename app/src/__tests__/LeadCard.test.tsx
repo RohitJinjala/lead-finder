@@ -1,10 +1,11 @@
 import React from 'react';
 import { Alert } from 'react-native';
-import { render, screen, fireEvent } from '@testing-library/react-native';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { LeadCard } from '../components/LeadCard';
 import { ThemeContext } from '../hooks/useTheme';
 import { lightColors } from '../types/theme';
 import type { Lead } from '../types/lead';
+import { supabase } from '../lib/supabase';
 
 jest.mock('../lib/supabase', () => ({
   supabase: {
@@ -285,5 +286,28 @@ describe('LeadCard — Confirmation dialogs', () => {
     expect(checkbox).toBeTruthy();
     fireEvent.press(checkbox);
     expect(toggleMock).toHaveBeenCalled();
+  });
+
+  it('opens smooth LeadDetailModal popup when Popup button is pressed', () => {
+    renderWithTheme(<LeadCard lead={baseWebLead} onRefresh={jest.fn()} />);
+    fireEvent.press(screen.getByLabelText('Open popup for 04-11-WEB-0001'));
+    expect(screen.getByLabelText('Close lead details')).toBeTruthy();
+    expect(screen.getByText('Lead Details')).toBeTruthy();
+  });
+
+  it('sets deleted_at when confirming Delete Lead', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    alertSpy.mockClear();
+    renderWithTheme(<LeadCard lead={baseWebLead} onRefresh={jest.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Delete lead 04-11-WEB-0001'));
+    const lastCall = alertSpy.mock.calls[alertSpy.mock.calls.length - 1];
+    const buttons = lastCall?.[2] as Array<{ text: string; onPress?: () => void }>;
+    const deleteBtn = buttons.find((b) => b.text === 'Delete');
+    deleteBtn?.onPress?.();
+
+    await waitFor(() => {
+      expect(supabase.from).toHaveBeenCalledWith('leads');
+    });
   });
 });

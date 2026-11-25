@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeWebDedupeKey, type SourceResult, withRetry } from '@lead-finder/shared';
+import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 
@@ -30,10 +30,12 @@ async function searchHN(query: string): Promise<HNHit[]> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
+      const fourteenDaysAgoSec = Math.floor((Date.now() - 14 * 24 * 60 * 60 * 1000) / 1000);
       const params = new URLSearchParams({
         query,
         tags: 'ask_hn',
         hitsPerPage: '100',
+        numericFilters: `created_at_i>${fourteenDaysAgoSec}`,
       });
       const response = await fetch(`${HN_API_BASE}/search_by_date?${params}`, {
         headers: { 'User-Agent': USER_AGENT },
@@ -94,8 +96,13 @@ export async function fetchHackerNews(
         continue;
       }
 
-      const body = (hit.story_text ?? '').slice(0, BODY_MAX);
-      const title = hit.title ?? '';
+      if (!isRecentDate(hit.created_at, 14)) {
+        result.skipped_filter++;
+        continue;
+      }
+
+      const body = formatHtmlToReadableText(hit.story_text ?? '').slice(0, BODY_MAX);
+      const title = formatHtmlToReadableText(hit.title ?? '');
       const sourceUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
 
       if (!passesKeywordFilter(title, body, filterPlan)) {

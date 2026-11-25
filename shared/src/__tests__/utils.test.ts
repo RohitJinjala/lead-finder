@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskSecret, scrubSecrets, escapeTelegramMarkdown, escapeHtml, makeWebDedupeKey, makeMapsDedupeKey } from '../utils.js';
+import { maskSecret, scrubSecrets, escapeTelegramMarkdown, escapeHtml, makeWebDedupeKey, makeMapsDedupeKey, formatHtmlToReadableText, isRecentDate } from '../utils.js';
 
 describe('maskSecret', () => {
   it('shows first 4 and last 2 chars', () => {
@@ -55,6 +55,29 @@ describe('makeWebDedupeKey', () => {
 describe('makeMapsDedupeKey', () => {
   it('generates consistent key from OSM type and ID', () => {
     expect(makeMapsDedupeKey('node', '12345678')).toBe('maps:osm:node:12345678');
+  });
+});
+
+describe('formatHtmlToReadableText', () => {
+  it('converts paragraphs, bullets, strips img tags, and decodes entities', () => {
+    const html = '<p>We need a <strong>React</strong> dev &amp; designer.</p><img src="https://x.com/a.png"/><ul><li>Build MVP</li><li>Deploy app</li></ul>';
+    const out = formatHtmlToReadableText(html);
+    expect(out).not.toContain('<p>');
+    expect(out).not.toContain('<img');
+    expect(out).toContain('We need a React dev & designer.');
+    expect(out).toContain('• Build MVP');
+    expect(out).toContain('• Deploy app');
+  });
+});
+
+describe('isRecentDate', () => {
+  it('returns true for recent dates and false for old dates', () => {
+    const now = Date.now();
+    const threeDaysAgo = new Date(now - 3 * 86400_000).toISOString();
+    const thirtyDaysAgo = new Date(now - 30 * 86400_000).toISOString();
+    expect(isRecentDate(threeDaysAgo, 14, now)).toBe(true);
+    expect(isRecentDate(thirtyDaysAgo, 14, now)).toBe(false);
+    expect(isRecentDate(null, 14, now)).toBe(true);
   });
 });
 

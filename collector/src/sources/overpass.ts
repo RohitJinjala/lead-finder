@@ -112,12 +112,15 @@ export async function fetchOverpass(
     }
 
     const cities = (preset.cities as string[]) ?? [];
-    const city = cities[0];
-    if (!city) {
-      result.error_message = 'No cities in search preset';
+    const states = (preset.states as string[]) ?? [];
+    const countries = (preset.countries as string[]) ?? [];
+    const areaName = cities[0] || states[0] || countries[0];
+    if (!areaName) {
+      result.error_message = 'No cities, states, or countries in search preset';
       return result;
     }
 
+    const safeAreaName = areaName.replace(/"/g, '\\"');
     const tagFilters = BUSINESS_TAGS.map((tag) => {
       if (tag.endsWith('*')) {
         const key = tag.slice(0, -2);
@@ -129,7 +132,10 @@ export async function fetchOverpass(
 
     const query = `
 [out:json][timeout:60];
-area["name"="${city}"]["place"~"city|town|village"]->.searchArea;
+(
+  area["name"="${safeAreaName}"];
+  area["name:en"="${safeAreaName}"];
+)->.searchArea;
 (
 ${tagFilters}
 );
@@ -220,7 +226,7 @@ out center tags 200;
         scored: false,
         business_name: name,
         niche,
-        city: tags['addr:city'] ?? city,
+        city: tags['addr:city'] ?? cities[0] ?? areaName,
         state: tags['addr:state'] ?? null,
         address: [tags['addr:housenumber'], tags['addr:street'], tags['addr:city']].filter(Boolean).join(', ') || null,
         phone,

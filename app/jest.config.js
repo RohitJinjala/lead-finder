@@ -10,7 +10,7 @@ module.exports = {
   moduleNameMapper: {
     '^@lead-finder/shared$': '<rootDir>/../shared/src/index.ts',
     '^@/(.*)$': '<rootDir>/src/$1',
-    '^(\\.\\.\\/.*)\\.js$': '$1',
+    '^(\\.\\.?/.*)\\.js$': '$1',
   },
   testPathIgnorePatterns: ['/node_modules/'],
   collectCoverageFrom: ['src/**/*.{ts,tsx}', 'app/**/*.{ts,tsx}'],

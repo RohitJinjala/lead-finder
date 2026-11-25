@@ -64,6 +64,77 @@ export function escapeHtml(text: string): string {
 }
 
 /**
+ * Decodes common & numeric HTML entities into plain text.
+ */
+export function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&bull;/gi, '•')
+    .replace(/&hellip;/gi, '...')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    });
+}
+
+/**
+ * Converts HTML content into readable paragraphs and bullet points.
+ * Strips images, scripts, styles, and raw HTML tags safely.
+ */
+export function formatHtmlToReadableText(raw: string): string {
+  if (!raw) return '';
+  // Decode once upfront in case tags themselves were HTML-encoded (&lt;p&gt;)
+  let text = decodeHtmlEntities(raw);
+  // Drop script, style, and image tags completely
+  text = text
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<img\b[^>]*>/gi, ' ');
+  // Convert list items and headings/paragraphs/breaks into clean newlines & bullets
+  text = text
+    .replace(/<li\b[^>]*>/gi, '\n• ')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|section|article|blockquote|ul|ol|tr|h[1-6])>/gi, '\n\n')
+    .replace(/<(h[1-6]|p|div)\b[^>]*>/gi, '\n');
+  // Strip any remaining HTML tags
+  text = text.replace(/<[^>]+>/g, ' ');
+  // Decode any nested entities left behind
+  text = decodeHtmlEntities(text);
+  // Normalize whitespace per line while preserving paragraph breaks and bullets
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim());
+  const cleaned = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return cleaned;
+}
+
+/**
+ * Returns true if the given date is within `maxAgeDays` (or if no date is provided).
+ */
+export function isRecentDate(
+  dateInput: string | number | null | undefined,
+  maxAgeDays = 14,
+  nowMs = Date.now()
+): boolean {
+  if (dateInput === null || dateInput === undefined || dateInput === '') return true;
+  const ts = typeof dateInput === 'number' ? dateInput : new Date(dateInput).getTime();
+  if (!Number.isFinite(ts)) return true;
+  return nowMs - ts <= maxAgeDays * 24 * 60 * 60 * 1000;
+}
+
+/**
  * Generates a dedupe key for a web lead from its URL.
  */
 export function makeWebDedupeKey(sourceUrl: string): string {

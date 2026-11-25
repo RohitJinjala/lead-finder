@@ -7,13 +7,22 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
+import { toKolkataDateStr } from '@lead-finder/shared';
 import { useTheme } from '../../src/hooks/useTheme';
 import { supabase } from '../../src/lib/supabase';
 import type { Lead } from '../../src/types/lead';
+import { LeadDetailModal } from '../../src/components/LeadDetailModal';
+
+function toDateKey(isoStr?: string | null): string | null {
+  if (!isoStr) return null;
+  const parsed = new Date(isoStr);
+  if (Number.isNaN(parsed.getTime())) return isoStr.slice(0, 10);
+  return toKolkataDateStr(parsed);
+}
 
 export default function CalendarScreen() {
   const { colors } = useTheme();
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(() => toKolkataDateStr(new Date()));
   const [currentMonth, setCurrentMonth] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -21,6 +30,7 @@ export default function CalendarScreen() {
   const [viewMode, setViewMode] = useState<'month' | 'day'>('month');
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(false);
+  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
 
   useEffect(() => {
     fetchLeadsForCalendar();
@@ -44,17 +54,15 @@ export default function CalendarScreen() {
     }
   }
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = toKolkataDateStr(new Date());
 
   // Leads due today
-  const dueToday = leads.filter(
-    (l) => l.follow_up_at && l.follow_up_at.slice(0, 10) === todayStr
-  );
+  const dueToday = leads.filter((l) => toDateKey(l.follow_up_at) === todayStr);
 
   // Selected date events
-  const foundOnDate = leads.filter((l) => l.found_at && l.found_at.slice(0, 10) === selectedDate);
-  const contactedOnDate = leads.filter((l) => l.contacted_at && l.contacted_at.slice(0, 10) === selectedDate);
-  const dueOnDate = leads.filter((l) => l.follow_up_at && l.follow_up_at.slice(0, 10) === selectedDate);
+  const foundOnDate = leads.filter((l) => toDateKey(l.found_at) === selectedDate);
+  const contactedOnDate = leads.filter((l) => toDateKey(l.contacted_at) === selectedDate);
+  const dueOnDate = leads.filter((l) => toDateKey(l.follow_up_at) === selectedDate);
 
   async function setQuickFollowUp(leadId: string, daysAhead: number) {
     const nextDate = new Date();
@@ -94,10 +102,10 @@ export default function CalendarScreen() {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Header and View Mode Switcher */}
       <View style={styles.headerRow}>
-        <View>
+        <View style={styles.headerTitleCol}>
           <Text style={styles.screenTitle}>Calendar & Schedule</Text>
           <Text style={styles.screenSubtitle}>
-            Track found dates, client touchpoints, and scheduled follow-ups.
+            Tap any lead to view full details, contact info, or set follow-ups.
           </Text>
         </View>
 
@@ -137,12 +145,17 @@ export default function CalendarScreen() {
         ) : (
           dueToday.map((item) => (
             <View key={item.id} style={styles.dueItem}>
-              <View style={styles.dueInfo}>
+              <TouchableOpacity
+                style={styles.dueInfo}
+                onPress={() => setSelectedLead(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`View lead ${item.lead_code}`}
+              >
                 <Text style={styles.dueCode}>{item.lead_code}</Text>
                 <Text style={styles.dueTitle} numberOfLines={1}>
                   {item.title || item.business_name}
                 </Text>
-              </View>
+              </TouchableOpacity>
 
               <View style={styles.quickActions}>
                 <TouchableOpacity
@@ -203,8 +216,9 @@ export default function CalendarScreen() {
               }
               const isSelected = cell.dateStr === selectedDate;
               const isToday = cell.dateStr === todayStr;
-              const hasDue = leads.some((l) => l.follow_up_at?.slice(0, 10) === cell.dateStr);
-              const hasTouch = leads.some((l) => l.contacted_at?.slice(0, 10) === cell.dateStr);
+              const hasDue = leads.some((l) => toDateKey(l.follow_up_at) === cell.dateStr);
+              const hasTouch = leads.some((l) => toDateKey(l.contacted_at) === cell.dateStr);
+              const hasFound = leads.some((l) => toDateKey(l.found_at) === cell.dateStr);
 
               return (
                 <TouchableOpacity
@@ -230,10 +244,26 @@ export default function CalendarScreen() {
                   <View style={styles.indicatorRow}>
                     {hasDue && <View style={[styles.dot, { backgroundColor: '#ef4444' }]} />}
                     {hasTouch && <View style={[styles.dot, { backgroundColor: '#3b82f6' }]} />}
+                    {hasFound && <View style={[styles.dot, { backgroundColor: '#10b981' }]} />}
                   </View>
                 </TouchableOpacity>
               );
             })}
+          </View>
+
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: '#10b981' }]} />
+              <Text style={styles.legendText}>Found</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: '#3b82f6' }]} />
+              <Text style={styles.legendText}>Contacted</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: '#ef4444' }]} />
+              <Text style={styles.legendText}>Follow-up</Text>
+            </View>
           </View>
         </View>
       )}
@@ -243,8 +273,8 @@ export default function CalendarScreen() {
         <TouchableOpacity
           style={styles.dateNavBtn}
           onPress={() => {
-            const prev = new Date(selectedDate);
-            prev.setDate(prev.getDate() - 1);
+            const prev = new Date(`${selectedDate}T12:00:00Z`);
+            prev.setUTCDate(prev.getUTCDate() - 1);
             setSelectedDate(prev.toISOString().slice(0, 10));
           }}
           accessibilityRole="button"
@@ -271,8 +301,8 @@ export default function CalendarScreen() {
         <TouchableOpacity
           style={styles.dateNavBtn}
           onPress={() => {
-            const next = new Date(selectedDate);
-            next.setDate(next.getDate() + 1);
+            const next = new Date(`${selectedDate}T12:00:00Z`);
+            next.setUTCDate(next.getUTCDate() + 1);
             setSelectedDate(next.toISOString().slice(0, 10));
           }}
           accessibilityRole="button"
@@ -296,10 +326,19 @@ export default function CalendarScreen() {
               <Text style={styles.emptyEventText}>None scheduled.</Text>
             ) : (
               dueOnDate.map((l) => (
-                <View key={l.id} style={styles.eventRow}>
+                <TouchableOpacity
+                  key={l.id}
+                  style={styles.eventRow}
+                  onPress={() => setSelectedLead(l)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open details for ${l.lead_code}`}
+                >
                   <Text style={styles.eventCode}>{l.lead_code}</Text>
-                  <Text style={styles.eventName}>{l.title || l.business_name}</Text>
-                </View>
+                  <Text style={styles.eventName} numberOfLines={2}>
+                    {l.title || l.business_name}
+                  </Text>
+                  <Text style={styles.eventChevron}>›</Text>
+                </TouchableOpacity>
               ))
             )}
           </View>
@@ -311,10 +350,19 @@ export default function CalendarScreen() {
               <Text style={styles.emptyEventText}>None contacted.</Text>
             ) : (
               contactedOnDate.map((l) => (
-                <View key={l.id} style={styles.eventRow}>
+                <TouchableOpacity
+                  key={l.id}
+                  style={styles.eventRow}
+                  onPress={() => setSelectedLead(l)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open details for ${l.lead_code}`}
+                >
                   <Text style={styles.eventCode}>{l.lead_code}</Text>
-                  <Text style={styles.eventName}>{l.title || l.business_name}</Text>
-                </View>
+                  <Text style={styles.eventName} numberOfLines={2}>
+                    {l.title || l.business_name}
+                  </Text>
+                  <Text style={styles.eventChevron}>›</Text>
+                </TouchableOpacity>
               ))
             )}
           </View>
@@ -326,15 +374,32 @@ export default function CalendarScreen() {
               <Text style={styles.emptyEventText}>No leads discovered on this date.</Text>
             ) : (
               foundOnDate.map((l) => (
-                <View key={l.id} style={styles.eventRow}>
+                <TouchableOpacity
+                  key={l.id}
+                  style={styles.eventRow}
+                  onPress={() => setSelectedLead(l)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open details for ${l.lead_code}`}
+                >
                   <Text style={styles.eventCode}>{l.lead_code}</Text>
-                  <Text style={styles.eventName}>{l.title || l.business_name}</Text>
-                </View>
+                  <Text style={styles.eventName} numberOfLines={2}>
+                    {l.title || l.business_name}
+                  </Text>
+                  <Text style={styles.eventChevron}>›</Text>
+                </TouchableOpacity>
               ))
             )}
           </View>
         </View>
       )}
+
+      {/* Smooth Lead Details Popup */}
+      <LeadDetailModal
+        lead={selectedLead}
+        visible={selectedLead !== null}
+        onClose={() => setSelectedLead(null)}
+        onRefresh={() => void fetchLeadsForCalendar()}
+      />
     </ScrollView>
   );
 }
@@ -342,12 +407,14 @@ export default function CalendarScreen() {
 function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
-    content: { padding: 16, gap: 14 },
-    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    content: { padding: 16, gap: 14, paddingBottom: 32 },
+    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
+    headerTitleCol: { flex: 1, flexShrink: 1 },
     screenTitle: { fontSize: 22, fontWeight: '700', color: colors.text },
     screenSubtitle: { fontSize: 13, color: colors.mutedForeground, marginTop: 2 },
     viewToggleGroup: {
       flexDirection: 'row',
+      flexShrink: 0,
       backgroundColor: colors.surface,
       borderRadius: 8,
       borderWidth: 1,
@@ -377,11 +444,12 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       backgroundColor: '#fffbeb',
       padding: 8,
       borderRadius: 6,
+      gap: 8,
     },
     dueInfo: { flex: 1, gap: 2 },
     dueCode: { fontSize: 12, fontWeight: '700', color: '#92400e' },
     dueTitle: { fontSize: 13, color: '#78350f' },
-    quickActions: { flexDirection: 'row', gap: 6 },
+    quickActions: { flexDirection: 'row', gap: 6, flexShrink: 0 },
     quickBtn: {
       backgroundColor: '#fde68a',
       paddingHorizontal: 8,
@@ -407,13 +475,12 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     monthTitleText: { fontSize: 16, fontWeight: '700', color: colors.text },
     weekDaysRow: {
       flexDirection: 'row',
-      justifyContent: 'space-around',
       marginBottom: 6,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       paddingBottom: 4,
     },
-    weekDayHeader: { fontSize: 11, fontWeight: '600', color: colors.mutedForeground, width: 36, textAlign: 'center' },
+    weekDayHeader: { fontSize: 11, fontWeight: '600', color: colors.mutedForeground, width: '14.28%', textAlign: 'center' },
     calendarGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -421,7 +488,7 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     },
     dayCell: {
       width: '14.28%',
-      height: 38,
+      height: 40,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: 6,
@@ -429,7 +496,7 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     },
     emptyDayCell: {
       width: '14.28%',
-      height: 38,
+      height: 40,
       marginVertical: 2,
     },
     dayCellSelected: {
@@ -443,7 +510,18 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     dayCellTextSelected: { color: '#ffffff', fontWeight: '700' },
     dayCellTextToday: { color: colors.primary, fontWeight: '700' },
     indicatorRow: { flexDirection: 'row', gap: 2, marginTop: 2 },
-    dot: { width: 4, height: 4, borderRadius: 2 },
+    dot: { width: 5, height: 5, borderRadius: 2.5 },
+    legendRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: 16,
+      marginTop: 10,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    legendText: { fontSize: 11, color: colors.mutedForeground },
     dateBar: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -475,10 +553,13 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       alignItems: 'center',
       gap: 8,
       backgroundColor: colors.background,
-      padding: 8,
+      padding: 10,
       borderRadius: 6,
+      borderWidth: 1,
+      borderColor: colors.border,
     },
-    eventCode: { fontSize: 12, fontWeight: '700', color: colors.primary },
-    eventName: { fontSize: 13, color: colors.text, flex: 1 },
+    eventCode: { fontSize: 12, fontWeight: '700', color: colors.primary, flexShrink: 0 },
+    eventName: { fontSize: 13, color: colors.text, flex: 1, flexShrink: 1 },
+    eventChevron: { fontSize: 16, color: colors.mutedForeground, fontWeight: '700' },
   });
 }

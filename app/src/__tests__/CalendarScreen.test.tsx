@@ -122,4 +122,15 @@ describe('CalendarScreen', () => {
     fireEvent.press(screen.getByLabelText('Postpone 1 day'));
     expect(supabase.from).toHaveBeenCalledWith('leads');
   });
+
+  it('opens lead details popup when clicking a lead in Calendar', async () => {
+    renderScreen();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('View lead 04-11-WEB-0001')).toBeTruthy();
+    });
+
+    fireEvent.press(screen.getByLabelText('View lead 04-11-WEB-0001'));
+    expect(screen.getByLabelText('Close lead details')).toBeTruthy();
+  });
 });

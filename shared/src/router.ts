@@ -69,6 +69,40 @@ interface ChatCompletionResponse {
   };
 }
 
+async function executeCompletionFetch(
+  cleanBaseUrl: string,
+  modelId: string,
+  apiKey: string,
+  messages: ChatMessage[],
+  timeoutMs: number,
+  useJsonFormat: boolean
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const payload: Record<string, unknown> = {
+    model: modelId,
+    messages,
+    temperature: 0.1,
+  };
+  if (useJsonFormat) {
+    payload['response_format'] = { type: 'json_object' };
+  }
+
+  try {
+    return await fetch(`${cleanBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callChatCompletion(
   baseUrl: string,
   modelId: string,
@@ -76,27 +110,12 @@ async function callChatCompletion(
   messages: ChatMessage[],
   timeoutMs: number
 ): Promise<{ content: string; usage?: ChatCompletionResponse['usage'] }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const cleanBaseUrl = baseUrl.trim().replace(/\/+$/, '');
+  let response = await executeCompletionFetch(cleanBaseUrl, modelId, apiKey, messages, timeoutMs, true);
 
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: modelId,
-        messages,
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-      }),
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
+  // Some providers/models (e.g. NVIDIA NIM / custom endpoints) reject response_format: json_object with 400/422
+  if (response.status === 400 || response.status === 422) {
+    response = await executeCompletionFetch(cleanBaseUrl, modelId, apiKey, messages, timeoutMs, false);
   }
 
   if (response.status === 429) {
@@ -109,17 +128,34 @@ async function callChatCompletion(
     throw new InvalidKeyError(`HTTP ${response.status}`);
   }
 
-  if (response.status >= 500) {
-    throw new ServerError(`HTTP ${response.status}`);
-  }
-
   if (!response.ok) {
-    throw new ServerError(`HTTP ${response.status}`);
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errText = await response.text();
+      if (errText) detail += `: ${scrubSecrets(errText.slice(0, 160))}`;
+    } catch {
+      // ignore body read errors
+    }
+    throw new ServerError(detail);
   }
 
   const data = (await response.json()) as ChatCompletionResponse;
   const content = data.choices[0]?.message?.content ?? '';
   return { content, usage: data.usage };
+}
+
+function extractJsonString(raw: string): string {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && fenceMatch[1]) {
+    return fenceMatch[1].trim();
+  }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
 }
 
 // ─── Custom error types ───────────────────────────────────────────────────────
@@ -244,10 +280,10 @@ export async function scoreWithChain(
         timeoutMs
       );
 
-      // Parse and validate JSON
+      // Parse and validate JSON (extract from code fences if model wrapped it)
       let parsed: unknown;
       try {
-        parsed = JSON.parse(result.content);
+        parsed = JSON.parse(extractJsonString(result.content));
       } catch {
         throw new ParseError('Invalid JSON response');
       }

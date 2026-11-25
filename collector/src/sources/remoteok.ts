@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeWebDedupeKey, type SourceResult, withRetry } from '@lead-finder/shared';
+import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 
@@ -65,8 +65,13 @@ export async function fetchRemoteOK(
         continue;
       }
 
-      const body = (job.description ?? '').slice(0, BODY_MAX);
-      const title = job.position ?? '';
+      if (!isRecentDate(job.date, 14)) {
+        result.skipped_filter++;
+        continue;
+      }
+
+      const body = formatHtmlToReadableText(job.description ?? '').slice(0, BODY_MAX);
+      const title = formatHtmlToReadableText(job.position ?? '');
 
       if (!passesKeywordFilter(title, body, filterPlan)) {
         result.skipped_filter++;

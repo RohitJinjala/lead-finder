@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeWebDedupeKey, type SourceResult, withRetry } from '@lead-finder/shared';
+import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 
@@ -40,21 +40,12 @@ export function parseRedditRSS(xml: string): RedditRSSItem[] {
 }
 
 function cleanText(text: string): string {
-  // Decode entities first in case HTML tags are escaped (&lt;p&gt;)
-  const decoded = decodeHtmlEntities(text);
-  // Strip HTML tags
-  const stripped = stripHtml(decoded);
-  // Decode any nested entities
-  return decodeHtmlEntities(stripped);
+  return formatHtmlToReadableText(text);
 }
 
 function extractTag(xml: string, tag: string): string {
   const match = xml.match(new RegExp(`<${tag}[^>]*><!\\[CDATA\\[([\\s\\S]*?)\\]\\]></${tag}>|<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
   return match?.[1] ?? match?.[2] ?? '';
-}
-
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -117,6 +108,11 @@ export async function fetchRedditRSS(
 
         if (existing.has(dedupeKey)) {
           result.skipped_dedupe++;
+          continue;
+        }
+
+        if (!isRecentDate(item.pubDate, 14)) {
+          result.skipped_filter++;
           continue;
         }
 

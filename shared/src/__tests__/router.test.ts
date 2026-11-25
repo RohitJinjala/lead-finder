@@ -460,6 +460,44 @@ describe('scoreWithChain — schema validation', () => {
   });
 });
 
+describe('scoreWithChain — HTTP 400 fallback without response_format & fenced JSON', () => {
+  it('retries without response_format on 400 and extracts markdown-fenced JSON', async () => {
+    let attempt = 0;
+    global.fetch = vi.fn().mockImplementation((_url, init) => {
+      attempt++;
+      const body = JSON.parse((init as RequestInit).body as string);
+      if (attempt === 1) {
+        expect(body.response_format).toEqual({ type: 'json_object' });
+        return Promise.resolve({
+          status: 400,
+          ok: false,
+          headers: { get: () => null },
+          text: () => Promise.resolve('response_format not supported'),
+        });
+      }
+      expect(body.response_format).toBeUndefined();
+      return Promise.resolve({
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        json: () =>
+          Promise.resolve({
+            choices: [
+              {
+                message: { content: '```json\n' + JSON.stringify(validScoringOutput) + '\n```' },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+      });
+    });
+
+    const result = await scoreWithChain(lead, [makeModel()], ctx, makeDeps());
+    expect(result.output.score).toBe(85);
+    expect(attempt).toBe(2);
+  });
+});
+
 describe('scoreWithChain — prompt injection', () => {
   it('processes lead containing injection attempt without crash or special treatment', async () => {
     const injectionLead: LeadTextInput = {
@@ -492,5 +530,43 @@ describe('scoreWithChain — disabled model', () => {
 
     const result = await scoreWithChain(lead, [model1, model2], ctx, makeDeps());
     expect(result.scored_by).toBe(model2.name);
+  });
+});
+
+describe('scoreWithChain — HTTP 400 fallback without response_format & fenced JSON', () => {
+  it('retries without response_format on 400 and extracts markdown-fenced JSON', async () => {
+    let attempt = 0;
+    global.fetch = vi.fn().mockImplementation((_url, init) => {
+      attempt++;
+      const body = JSON.parse((init as RequestInit).body as string);
+      if (attempt === 1) {
+        expect(body.response_format).toEqual({ type: 'json_object' });
+        return Promise.resolve({
+          status: 400,
+          ok: false,
+          headers: { get: () => null },
+          text: () => Promise.resolve('response_format not supported'),
+        });
+      }
+      expect(body.response_format).toBeUndefined();
+      return Promise.resolve({
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        json: () =>
+          Promise.resolve({
+            choices: [
+              {
+                message: { content: '```json\n' + JSON.stringify(validScoringOutput) + '\n```' },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+      });
+    });
+
+    const result = await scoreWithChain(lead, [makeModel()], ctx, makeDeps());
+    expect(result.output.score).toBe(85);
+    expect(attempt).toBe(2);
   });
 });

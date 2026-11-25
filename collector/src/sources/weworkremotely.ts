@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeWebDedupeKey, type SourceResult, withRetry } from '@lead-finder/shared';
+import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 
@@ -27,7 +27,7 @@ export function parseRSSItems(xml: string): Array<{ title: string; link: string;
       items.push({
         title: decodeEntities(title),
         link: link.trim(),
-        description: decodeEntities(stripHtml(description)).slice(0, BODY_MAX),
+        description: formatHtmlToReadableText(description).slice(0, BODY_MAX),
         pubDate,
       });
     }
@@ -44,10 +44,6 @@ function extractCDATA(xml: string, tag: string): string {
 function extractTag(xml: string, tag: string): string {
   const match = xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
   return match?.[1] ?? '';
-}
-
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function decodeEntities(text: string): string {
@@ -101,6 +97,11 @@ export async function fetchWeWorkRemotely(
 
         if (existing.has(dedupeKey)) {
           result.skipped_dedupe++;
+          continue;
+        }
+
+        if (!isRecentDate(item.pubDate, 14)) {
+          result.skipped_filter++;
           continue;
         }
 

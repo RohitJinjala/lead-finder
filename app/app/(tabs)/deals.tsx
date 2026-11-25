@@ -221,7 +221,7 @@ export default function DealsScreen() {
           renderItem={({ item }) => (
             <View style={styles.dealCard}>
               <View style={styles.cardHeader}>
-                <View>
+                <View style={styles.headerLeftCol}>
                   <Text style={styles.dealCode}>{item.deal_code}</Text>
                   <Text style={styles.projectTitle}>{item.project}</Text>
                   <Text style={styles.clientName}>Client: {item.client}</Text>
@@ -301,7 +301,7 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     },
     summaryLabel: { fontSize: 12, color: colors.mutedForeground, fontWeight: '500' },
     summaryVal: { fontSize: 18, fontWeight: '700', color: colors.text },
-    chipRow: { flexDirection: 'row', gap: 6 },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
     filterChip: {
       paddingHorizontal: 8,
       paddingVertical: 4,
@@ -321,28 +321,32 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       borderColor: colors.border,
       padding: 14,
       gap: 10,
+      overflow: 'hidden',
     },
-    cardHeader: { flexDirection: 'row', justifyContent: 'space-between' },
+    cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
+    headerLeftCol: { flex: 1, flexShrink: 1 },
     dealCode: { fontSize: 12, fontWeight: '700', color: colors.primary },
-    projectTitle: { fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 2 },
-    clientName: { fontSize: 12, color: colors.mutedForeground, marginTop: 2 },
-    valueCol: { alignItems: 'flex-end', gap: 4 },
+    projectTitle: { fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 2, flexShrink: 1 },
+    clientName: { fontSize: 12, color: colors.mutedForeground, marginTop: 2, flexShrink: 1 },
+    valueCol: { alignItems: 'flex-end', gap: 4, flexShrink: 0 },
     dealValue: { fontSize: 15, fontWeight: '700', color: colors.text },
     paymentBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
     badgePaid: { backgroundColor: '#dcfce7' },
     badgePartial: { backgroundColor: '#fef3c7' },
     badgeUnpaid: { backgroundColor: '#fee2e2' },
     paymentBadgeText: { fontSize: 10, fontWeight: '700', color: colors.text },
-    notesText: { fontSize: 12, color: colors.mutedForeground, fontStyle: 'italic' },
+    notesText: { fontSize: 12, color: colors.mutedForeground, fontStyle: 'italic', flexShrink: 1 },
     cardFooter: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
       borderTopWidth: 1,
       borderTopColor: colors.border,
       paddingTop: 8,
     },
-    dateText: { fontSize: 11, color: colors.mutedForeground },
+    dateText: { fontSize: 11, color: colors.mutedForeground, flex: 1, flexShrink: 1 },
     completeBtn: {
       backgroundColor: colors.primary,
       paddingHorizontal: 10,

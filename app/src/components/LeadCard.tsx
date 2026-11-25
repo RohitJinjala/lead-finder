@@ -1,8 +1,10 @@
 import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert, Platform, TextInput } from 'react-native';
 import { useState } from 'react';
+import { formatHtmlToReadableText } from '@lead-finder/shared';
 import { useTheme } from '../hooks/useTheme';
 import type { Lead } from '../types/lead';
 import { supabase } from '../lib/supabase';
+import { LeadDetailModal } from './LeadDetailModal';
 
 interface LeadCardProps {
   lead: Lead;
@@ -87,6 +89,7 @@ function formatRelativeTime(dateStr: string): string {
 export function LeadCard({ lead, onRefresh, selectable = false, selected = false, onToggleSelect }: LeadCardProps) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const [popupVisible, setPopupVisible] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [undoTimeout, setUndoTimeout] = useState<ReturnType<typeof setTimeout> | null>(null);
   const [showUndo, setShowUndo] = useState(false);
@@ -261,13 +264,58 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => void handleAction(lead.status, async () => {
-            await supabase.from('leads').update({ deleted_at: null }).eq('id', lead.id);
-            onRefresh();
-          }),
+          onPress: () => void (async () => {
+            setActionLoading(true);
+            try {
+              const { error } = await supabase
+                .from('leads')
+                .update({ deleted_at: new Date().toISOString() })
+                .eq('id', lead.id);
+
+              if (error) {
+                Alert.alert('Delete Failed', error.message);
+                return;
+              }
+
+              setToastMessage(`Moved ${lead.lead_code} to Trash`);
+              setShowUndo(true);
+              const t = setTimeout(() => {
+                setShowUndo(false);
+                setUndoAction(null);
+                onRefresh();
+              }, 5000);
+              setUndoTimeout(t);
+              setUndoAction(() => async () => {
+                await supabase.from('leads').update({ deleted_at: null }).eq('id', lead.id);
+                onRefresh();
+              });
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'Failed to delete lead';
+              Alert.alert('Delete Failed', msg);
+            } finally {
+              setActionLoading(false);
+            }
+          })(),
         },
       ]
     );
+  }
+
+  async function handleRestore() {
+    setActionLoading(true);
+    try {
+      const { error } = await supabase
+        .from('leads')
+        .update({ deleted_at: null })
+        .eq('id', lead.id);
+      if (error) {
+        Alert.alert('Restore Failed', error.message);
+        return;
+      }
+      onRefresh();
+    } finally {
+      setActionLoading(false);
+    }
   }
 
   async function handleSetFollowUp(daysAhead: number | null) {
@@ -350,6 +398,14 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         <View style={styles.headerRight}>
           <TouchableOpacity
             style={styles.expandButton}
+            onPress={() => setPopupVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Open popup for ${lead.lead_code}`}
+          >
+            <Text style={styles.expandButtonText}>⤢ Popup</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.expandButton}
             onPress={() => setExpanded(!expanded)}
             accessibilityRole="button"
             accessibilityLabel={expanded ? `Collapse details for ${lead.lead_code}` : `Expand details for ${lead.lead_code}`}
@@ -363,7 +419,7 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
       </View>
 
       {/* Title */}
-      <TouchableOpacity onPress={() => setExpanded(!expanded)} activeOpacity={0.8}>
+      <TouchableOpacity onPress={() => setPopupVisible(true)} activeOpacity={0.8}>
         <Text style={styles.title} numberOfLines={expanded ? undefined : 2} accessibilityLabel={`Title: ${lead.title}`}>
           {lead.title}
         </Text>
@@ -561,7 +617,9 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         <View style={styles.detailSection} accessibilityLabel="Full lead details">
           {/* Full description */}
           <Text style={styles.detailHeading}>Full Description:</Text>
-          <Text style={styles.detailBodyText} selectable>{lead.body}</Text>
+          <Text style={styles.detailBodyText} selectable>
+            {formatHtmlToReadableText(lead.body || '')}
+          </Text>
 
           {/* Service Match & Tech Stack */}
           {lead.service_match && (
@@ -715,7 +773,7 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
             accessibilityRole="button"
             accessibilityLabel={`Mark lead ${lead.lead_code} as Won`}
           >
-            <Text style={styles.actionButtonText}>Won</Text>
+            <Text style={styles.actionButtonText}>Won → Deal</Text>
           </TouchableOpacity>
         )}
         <TouchableOpacity
@@ -759,16 +817,36 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
             <Text style={styles.actionButtonText}>WhatsApp</Text>
           </TouchableOpacity>
         )}
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: colors.muted }]}
-          onPress={handleDelete}
-          disabled={actionLoading}
-          accessibilityRole="button"
-          accessibilityLabel={`Delete lead ${lead.lead_code}`}
-        >
-          <Text style={[styles.actionButtonText, { color: colors.error }]}>Delete</Text>
-        </TouchableOpacity>
+        {lead.deleted_at ? (
+          <TouchableOpacity
+            style={[styles.actionButton, { backgroundColor: colors.success }]}
+            onPress={() => void handleRestore()}
+            disabled={actionLoading}
+            accessibilityRole="button"
+            accessibilityLabel={`Restore lead ${lead.lead_code}`}
+          >
+            <Text style={styles.actionButtonText}>↺ Restore</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[styles.actionButton, { backgroundColor: colors.muted }]}
+            onPress={handleDelete}
+            disabled={actionLoading}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete lead ${lead.lead_code}`}
+          >
+            <Text style={[styles.actionButtonText, { color: colors.error }]}>Delete</Text>
+          </TouchableOpacity>
+        )}
       </View>
+
+      {/* Smooth Popup Detail Modal */}
+      <LeadDetailModal
+        lead={lead}
+        visible={popupVisible}
+        onClose={() => setPopupVisible(false)}
+        onRefresh={onRefresh}
+      />
 
       {/* Undo toast */}
       {showUndo && (
