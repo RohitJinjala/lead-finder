@@ -249,20 +249,27 @@ describe('LeadCard — Confirmation dialogs', () => {
     expect(screen.getByText(/\(approx\.\)/)).toBeTruthy();
   });
 
-  it('expands to show full description, history timeline and notes editor', () => {
+  it('opens smooth LeadDetailModal popup with details, timeline and notes editor', () => {
     renderWithTheme(<LeadCard lead={baseWebLead} onRefresh={jest.fn()} />);
-    
-    // Initially not expanded
-    expect(screen.queryByText('Full Description:')).toBeNull();
 
-    // Tap expand details
-    fireEvent.press(screen.getByLabelText('Expand details for 04-11-WEB-0001'));
+    // Modal closed initially
+    expect(screen.queryByLabelText('Close lead details')).toBeNull();
 
-    expect(screen.getByText('Full Description:')).toBeTruthy();
-    expect(screen.getByText('History Timeline:')).toBeTruthy();
-    expect(screen.getByText('Notes & Observations:')).toBeTruthy();
+    // Tap Details button
+    fireEvent.press(screen.getByLabelText('View details for 04-11-WEB-0001'));
+
+    expect(screen.getByLabelText('Close lead details')).toBeTruthy();
+    expect(screen.getByText('Lead Details')).toBeTruthy();
+    expect(screen.getByText('Timeline & Notes')).toBeTruthy();
     expect(screen.getByLabelText('Lead notes editor')).toBeTruthy();
     expect(screen.getByLabelText('Save lead notes')).toBeTruthy();
+  });
+
+  it('calls onOpenDetail when provided so parent manages a single open lead popup', () => {
+    const onOpenDetail = jest.fn();
+    renderWithTheme(<LeadCard lead={baseWebLead} onRefresh={jest.fn()} onOpenDetail={onOpenDetail} />);
+    fireEvent.press(screen.getByLabelText('View details for 04-11-WEB-0001'));
+    expect(onOpenDetail).toHaveBeenCalledWith(baseWebLead);
   });
 
   it('renders OSM Map button for maps lead', () => {
@@ -286,13 +293,6 @@ describe('LeadCard — Confirmation dialogs', () => {
     expect(checkbox).toBeTruthy();
     fireEvent.press(checkbox);
     expect(toggleMock).toHaveBeenCalled();
-  });
-
-  it('opens smooth LeadDetailModal popup when Popup button is pressed', () => {
-    renderWithTheme(<LeadCard lead={baseWebLead} onRefresh={jest.fn()} />);
-    fireEvent.press(screen.getByLabelText('Open popup for 04-11-WEB-0001'));
-    expect(screen.getByLabelText('Close lead details')).toBeTruthy();
-    expect(screen.getByText('Lead Details')).toBeTruthy();
   });
 
   it('sets deleted_at when confirming Delete Lead', async () => {

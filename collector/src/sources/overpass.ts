@@ -1,10 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeMapsDedupeKey, type SourceResult, withRetry, sleep } from '@lead-finder/shared';
+import { makeMapsDedupeKey, type SourceResult, sleep } from '@lead-finder/shared';
 import { getExistingDedupeKeys } from '../deduper.js';
 
 const USER_AGENT = 'LeadFinder/1.0 (personal tool; contact via GitHub)';
-const TIMEOUT_MS = 60_000;
-const OVERPASS_API = 'https://overpass-api.de/api/interpreter';
+const TIMEOUT_MS = 45_000;
+const OVERPASS_MIRRORS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
 const BODY_MAX = 4000;
 
 export const BUSINESS_TAGS = [
@@ -121,32 +125,31 @@ export async function fetchOverpass(
     }
 
     const safeAreaName = areaName.replace(/"/g, '\\"');
-    const tagFilters = BUSINESS_TAGS.map((tag) => {
-      if (tag.endsWith('*')) {
-        const key = tag.slice(0, -2);
-        return `node["${key}"](area.searchArea);\nway["${key}"](area.searchArea);`;
-      }
-      const [key, value] = tag.split('=');
-      return `node["${key}"="${value}"](area.searchArea);\nway["${key}"="${value}"](area.searchArea);`;
-    }).join('\n');
 
+    // Compact regex-based nwr query executes much faster on Overpass servers than 32 individual lines
     const query = `
-[out:json][timeout:60];
+[out:json][timeout:45];
 (
-  area["name"="${safeAreaName}"];
+  area["name"="${safeAreaName}"]["boundary"="administrative"];
+  area["name"="${safeAreaName}"]["place"];
   area["name:en"="${safeAreaName}"];
 )->.searchArea;
 (
-${tagFilters}
+  nwr["amenity"~"^(restaurant|cafe|fast_food|clinic|dentist|hospital|gym|school|college|beauty)$"](area.searchArea);
+  nwr["shop"~"^(hairdresser|beauty|clothes|bakery|butcher)$"](area.searchArea);
+  nwr["craft"](area.searchArea);
 );
 out center tags 200;
 `;
 
-    const data: OverpassResponse = await withRetry(async () => {
+    let data: OverpassResponse | null = null;
+    let lastMirrorError: Error | null = null;
+
+    for (const endpoint of OVERPASS_MIRRORS) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
       try {
-        const response = await fetch(OVERPASS_API, {
+        const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
@@ -155,16 +158,27 @@ out center tags 200;
           body: `data=${encodeURIComponent(query)}`,
           signal: controller.signal,
         });
-        if (response.status === 429 || response.status === 504) {
-          await sleep(60_000);
-          throw new Error(`Overpass: HTTP ${response.status}`);
+
+        if (response.ok) {
+          data = await response.json() as OverpassResponse;
+          break;
         }
-        if (!response.ok) throw new Error(`Overpass: HTTP ${response.status}`);
-        return await response.json() as OverpassResponse;
+
+        lastMirrorError = new Error(`Overpass: HTTP ${response.status}`);
+        // Wait briefly before trying the next mirror
+        if (response.status === 429 || response.status >= 500) {
+          await sleep(1500);
+        }
+      } catch (err) {
+        lastMirrorError = err instanceof Error ? err : new Error(String(err));
       } finally {
         clearTimeout(timer);
       }
-    }, { maxAttempts: 2, baseDelayMs: 60_000 });
+    }
+
+    if (!data) {
+      throw lastMirrorError ?? new Error('Overpass: all mirrors failed');
+    }
 
     const elements = data.elements ?? [];
     result.fetched = elements.length;

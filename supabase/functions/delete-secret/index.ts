@@ -11,7 +11,7 @@ serve(async (req) => {
     const { adminClient } = await verifyOwner(req);
     const body = await req.json();
 
-    const { name } = body;
+    const { name, keep_models } = body;
     if (!name || typeof name !== 'string') {
       return new Response(JSON.stringify({ error: 'Missing secret name' }), {
         status: 400,
@@ -19,8 +19,10 @@ serve(async (req) => {
       });
     }
 
+    const cleanName = name.trim().toUpperCase();
+
     const { error: rpcError } = await adminClient.rpc('delete_secret_value', {
-      p_name: name,
+      p_name: cleanName,
     });
 
     if (rpcError) {
@@ -30,7 +32,15 @@ serve(async (req) => {
       });
     }
 
-    return new Response(JSON.stringify({ success: true, deleted: name }), {
+    // Keep Secrets and Models unified: remove model_chain entries linked to the deleted key
+    if (!keep_models) {
+      await adminClient
+        .from('model_chain')
+        .delete()
+        .eq('secret_name', cleanName);
+    }
+
+    return new Response(JSON.stringify({ success: true, deleted: cleanName }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (resOrErr) {
@@ -41,4 +51,3 @@ serve(async (req) => {
     });
   }
 });
-

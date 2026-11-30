@@ -414,11 +414,14 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
               placeholderTextColor={colors.mutedForeground}
               multiline
               numberOfLines={3}
+              accessibilityLabel="Lead notes editor"
             />
             <TouchableOpacity
               style={styles.saveNotesBtn}
               onPress={() => void handleSaveNotes()}
               disabled={savingNotes}
+              accessibilityRole="button"
+              accessibilityLabel="Save lead notes"
             >
               <Text style={styles.saveNotesBtnText}>{savingNotes ? 'Saving...' : 'Save Note'}</Text>
             </TouchableOpacity>

@@ -1,6 +1,5 @@
-import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert, Platform, TextInput } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert, Platform } from 'react-native';
 import { useState } from 'react';
-import { formatHtmlToReadableText } from '@lead-finder/shared';
 import { useTheme } from '../hooks/useTheme';
 import type { Lead } from '../types/lead';
 import { supabase } from '../lib/supabase';
@@ -12,6 +11,7 @@ interface LeadCardProps {
   selectable?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
+  onOpenDetail?: (lead: Lead) => void;
 }
 
 const TIMEZONE_BY_COUNTRY: Record<string, string> = {
@@ -86,9 +86,15 @@ function formatRelativeTime(dateStr: string): string {
   return `${days}d ago`;
 }
 
-export function LeadCard({ lead, onRefresh, selectable = false, selected = false, onToggleSelect }: LeadCardProps) {
+export function LeadCard({
+  lead,
+  onRefresh,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+  onOpenDetail,
+}: LeadCardProps) {
   const { colors } = useTheme();
-  const [expanded, setExpanded] = useState(false);
   const [popupVisible, setPopupVisible] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [undoTimeout, setUndoTimeout] = useState<ReturnType<typeof setTimeout> | null>(null);
@@ -96,8 +102,14 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
   const [undoAction, setUndoAction] = useState<(() => Promise<void>) | null>(null);
   const [showFollowUpPicker, setShowFollowUpPicker] = useState(false);
   const [toastMessage, setToastMessage] = useState('Action applied');
-  const [notes, setNotes] = useState(lead.notes ?? '');
-  const [savingNotes, setSavingNotes] = useState(false);
+
+  function openLeadPopup() {
+    if (onOpenDetail) {
+      onOpenDetail(lead);
+    } else {
+      setPopupVisible(true);
+    }
+  }
 
   const styles = getStyles(colors);
   const approxTime = getApproxLocalTime(lead.country, lead.timezone);
@@ -345,26 +357,6 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
     }
   }
 
-  async function handleSaveNotes() {
-    setSavingNotes(true);
-    try {
-      const { error } = await supabase
-        .from('leads')
-        .update({ notes: notes.trim() || null })
-        .eq('id', lead.id);
-      if (error) {
-        Alert.alert('Error', error.message);
-      } else {
-        setToastMessage('Note saved');
-        setShowUndo(true);
-        setTimeout(() => setShowUndo(false), 3000);
-        onRefresh();
-      }
-    } finally {
-      setSavingNotes(false);
-    }
-  }
-
   const scoreColor = getScoreColor(lead.score, colors);
 
   function openUrl(url: string) {
@@ -398,19 +390,11 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         <View style={styles.headerRight}>
           <TouchableOpacity
             style={styles.expandButton}
-            onPress={() => setPopupVisible(true)}
+            onPress={openLeadPopup}
             accessibilityRole="button"
-            accessibilityLabel={`Open popup for ${lead.lead_code}`}
+            accessibilityLabel={`View details for ${lead.lead_code}`}
           >
-            <Text style={styles.expandButtonText}>⤢ Popup</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.expandButton}
-            onPress={() => setExpanded(!expanded)}
-            accessibilityRole="button"
-            accessibilityLabel={expanded ? `Collapse details for ${lead.lead_code}` : `Expand details for ${lead.lead_code}`}
-          >
-            <Text style={styles.expandButtonText}>{expanded ? '⌃ Details' : '⌄ Details'}</Text>
+            <Text style={styles.expandButtonText}>Details</Text>
           </TouchableOpacity>
           <View style={[styles.statusBadge, { backgroundColor: colors.statusBadge[lead.status] }]}>
             <Text style={styles.statusBadgeText}>{lead.status}</Text>
@@ -418,9 +402,9 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         </View>
       </View>
 
-      {/* Title */}
-      <TouchableOpacity onPress={() => setPopupVisible(true)} activeOpacity={0.8}>
-        <Text style={styles.title} numberOfLines={expanded ? undefined : 2} accessibilityLabel={`Title: ${lead.title}`}>
+      {/* Title — tap opens the popup */}
+      <TouchableOpacity onPress={openLeadPopup} activeOpacity={0.8}>
+        <Text style={styles.title} numberOfLines={2} accessibilityLabel={`Title: ${lead.title}`}>
           {lead.title}
         </Text>
       </TouchableOpacity>
@@ -612,97 +596,6 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         </View>
       )}
 
-      {/* EXPANDED FULL DETAIL SECTION */}
-      {expanded && (
-        <View style={styles.detailSection} accessibilityLabel="Full lead details">
-          {/* Full description */}
-          <Text style={styles.detailHeading}>Full Description:</Text>
-          <Text style={styles.detailBodyText} selectable>
-            {formatHtmlToReadableText(lead.body || '')}
-          </Text>
-
-          {/* Service Match & Tech Stack */}
-          {lead.service_match && (
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Service Match:</Text>
-              <Text style={styles.detailValue}>{lead.service_match}</Text>
-            </View>
-          )}
-
-          {lead.tech_stack && lead.tech_stack.length > 0 && (
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Tech Stack:</Text>
-              <View style={styles.tagChipsRow}>
-                {lead.tech_stack.map((t) => (
-                  <View key={t} style={styles.techChip}>
-                    <Text style={styles.techChipText}>{t}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {lead.tags && lead.tags.length > 0 && (
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Tags:</Text>
-              <View style={styles.tagChipsRow}>
-                {lead.tags.map((tg) => (
-                  <View key={tg} style={styles.tagChip}>
-                    <Text style={styles.tagChipText}>{tg}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {lead.search_profile_id && (
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Search Profile:</Text>
-              <Text style={styles.detailValue}>{lead.search_profile_id}</Text>
-            </View>
-          )}
-
-          {/* History timeline */}
-          <Text style={styles.detailHeading}>History Timeline:</Text>
-          <View style={styles.historyContainer}>
-            <Text style={styles.historyItem}>• Found: {new Date(lead.found_at).toLocaleString()}</Text>
-            {lead.posted_at && (
-              <Text style={styles.historyItem}>• Posted: {new Date(lead.posted_at).toLocaleString()}</Text>
-            )}
-            <Text style={styles.historyItem}>
-              • Contacted: {lead.contacted_at ? new Date(lead.contacted_at).toLocaleString() : 'Not contacted yet'}
-            </Text>
-            <Text style={styles.historyItem}>
-              • Follow-up: {lead.follow_up_at ? new Date(lead.follow_up_at).toLocaleDateString() : 'None scheduled'}
-            </Text>
-          </View>
-
-          {/* Notes section with edit & save */}
-          <Text style={styles.detailHeading}>Notes & Observations:</Text>
-          <TextInput
-            style={styles.notesInput}
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Add internal notes about this lead..."
-            placeholderTextColor={colors.mutedForeground}
-            multiline
-            numberOfLines={3}
-            accessibilityLabel="Lead notes editor"
-          />
-          <TouchableOpacity
-            style={styles.saveNotesButton}
-            onPress={() => void handleSaveNotes()}
-            disabled={savingNotes}
-            accessibilityRole="button"
-            accessibilityLabel="Save lead notes"
-          >
-            <Text style={styles.saveNotesButtonText}>
-              {savingNotes ? 'Saving...' : 'Save Note'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
       {/* Follow-up quick picker */}
       {showFollowUpPicker && (
         <View style={styles.pickerRow}>
@@ -840,13 +733,15 @@ export function LeadCard({ lead, onRefresh, selectable = false, selected = false
         )}
       </View>
 
-      {/* Smooth Popup Detail Modal */}
-      <LeadDetailModal
-        lead={lead}
-        visible={popupVisible}
-        onClose={() => setPopupVisible(false)}
-        onRefresh={onRefresh}
-      />
+      {/* Standalone fallback popup when LeadCard is rendered without parent modal state */}
+      {!onOpenDetail && (
+        <LeadDetailModal
+          lead={lead}
+          visible={popupVisible}
+          onClose={() => setPopupVisible(false)}
+          onRefresh={onRefresh}
+        />
+      )}
 
       {/* Undo toast */}
       {showUndo && (

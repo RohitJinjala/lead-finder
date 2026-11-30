@@ -3,7 +3,7 @@ import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableTex
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 
-const USER_AGENT = 'LeadFinder/1.0 (personal tool; contact via GitHub)';
+const USER_AGENT = 'Mozilla/5.0 (compatible; LeadFinderPersonal/1.0; +https://github.com)';
 const TIMEOUT_MS = 15_000;
 const BODY_MAX = 4000;
 
@@ -73,82 +73,107 @@ export async function fetchRedditRSS(
     error_message: null,
   };
 
-  for (const subreddit of subreddits) {
-    try {
-      const xml = await withRetry(async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-        try {
-          const response = await fetch(
-            `https://www.reddit.com/r/${subreddit}/new.rss?limit=100`,
-            {
-              headers: { 'User-Agent': USER_AGENT },
+  // Batch subreddits into one multi-reddit request to minimize rate-limit hits (HTTP 429)
+  const cleanSubs = subreddits.map((s) => s.replace(/^r\//i, '').trim()).filter(Boolean);
+  const multiSub = cleanSubs.join('+');
+  if (!multiSub) return result;
+
+  const candidateUrls = [
+    `https://www.reddit.com/r/${multiSub}/new.rss?limit=100`,
+    `https://old.reddit.com/r/${multiSub}/new.rss?limit=100`,
+  ];
+
+  try {
+    let xml: string | null = null;
+    let lastError: Error | null = null;
+
+    for (const url of candidateUrls) {
+      try {
+        xml = await withRetry(async () => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+          try {
+            const response = await fetch(url, {
+              headers: {
+                'User-Agent': USER_AGENT,
+                Accept: 'application/rss+xml, application/xml, text/xml;q=0.9',
+              },
               signal: controller.signal,
-            }
-          );
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          return await response.text();
-        } finally {
-          clearTimeout(timer);
-        }
-      }, { maxAttempts: 3, baseDelayMs: 2000 });
-
-      const items = parseRedditRSS(xml);
-      result.fetched += items.length;
-
-      // Check dedupe keys in batch
-      const dedupeKeys = items.map((item) => makeWebDedupeKey(item.link));
-      const existing = await getExistingDedupeKeys(supabase, dedupeKeys);
-
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (!item) continue;
-        const dedupeKey = dedupeKeys[i];
-        if (!dedupeKey) continue;
-
-        if (existing.has(dedupeKey)) {
-          result.skipped_dedupe++;
-          continue;
-        }
-
-        if (!isRecentDate(item.pubDate, 14)) {
-          result.skipped_filter++;
-          continue;
-        }
-
-        if (!passesKeywordFilter(item.title, item.content, filterPlan)) {
-          result.skipped_filter++;
-          continue;
-        }
-
-        const { error } = await supabase.from('leads').insert({
-          module: 'web',
-          source: `reddit:r/${subreddit}`,
-          source_url: item.link,
-          dedupe_key: dedupeKey,
-          title: item.title.slice(0, 500),
-          body: item.content.slice(0, BODY_MAX),
-          posted_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
-          status: 'new',
-          scored: false,
-        });
-
-        if (error) {
-          if (error.code === '23505') {
-            result.skipped_dedupe++; // unique constraint
-          } else {
-            result.errors++;
-            console.error('[reddit] Insert error:', error.message);
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return await response.text();
+          } finally {
+            clearTimeout(timer);
           }
-        } else {
-          result.inserted++;
-        }
+        }, { maxAttempts: 2, baseDelayMs: 2500 });
+        if (xml) break;
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
       }
-    } catch (err) {
-      result.errors++;
-      result.error_message = err instanceof Error ? err.message : String(err);
-      console.error(`[reddit] Error fetching r/${subreddit}:`, result.error_message);
     }
+
+    if (!xml) {
+      throw lastError ?? new Error('Reddit RSS failed');
+    }
+
+    const items = parseRedditRSS(xml);
+    result.fetched += items.length;
+
+    // Check dedupe keys in batch
+    const dedupeKeys = items.map((item) => makeWebDedupeKey(item.link));
+    const existing = await getExistingDedupeKeys(supabase, dedupeKeys);
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item) continue;
+      const dedupeKey = dedupeKeys[i];
+      if (!dedupeKey) continue;
+
+      if (existing.has(dedupeKey)) {
+        result.skipped_dedupe++;
+        continue;
+      }
+
+      if (!isRecentDate(item.pubDate, 14)) {
+        result.skipped_filter++;
+        continue;
+      }
+
+      if (!passesKeywordFilter(item.title, item.content, filterPlan)) {
+        result.skipped_filter++;
+        continue;
+      }
+
+      const subMatch = item.link.match(/\/r\/([^/]+)\//i);
+      const sourceLabel = subMatch?.[1] ? `reddit:r/${subMatch[1]}` : `reddit:r/${cleanSubs[0] ?? 'forhire'}`;
+
+      const { error } = await supabase.from('leads').insert({
+        module: 'web',
+        source: sourceLabel,
+        source_url: item.link,
+        dedupe_key: dedupeKey,
+        title: item.title.slice(0, 500),
+        body: item.content.slice(0, BODY_MAX),
+        posted_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
+        status: 'new',
+        scored: false,
+      });
+
+      if (error) {
+        if (error.code === '23505') {
+          result.skipped_dedupe++;
+        } else {
+          result.errors++;
+          console.error('[reddit] Insert error:', error.message);
+        }
+      } else {
+        result.inserted++;
+      }
+    }
+  } catch (err) {
+    result.errors++;
+    result.error_message = err instanceof Error ? err.message : String(err);
+    console.error('[reddit] Error fetching RSS:', result.error_message);
   }
 
   return result;

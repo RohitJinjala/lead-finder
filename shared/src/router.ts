@@ -158,6 +158,66 @@ function extractJsonString(raw: string): string {
   return trimmed;
 }
 
+const VALID_RED_FLAGS = new Set([
+  'free_work',
+  'test_project',
+  'vague',
+  'unrealistic_budget',
+  'full_time_job_ad',
+  'agency',
+]);
+
+function normalizeScoringJson(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+
+  const rawScore = Number(obj['score']);
+  const score = Number.isFinite(rawScore) ? Math.min(100, Math.max(0, Math.round(rawScore))) : obj['score'];
+
+  const rawReason = typeof obj['reason'] === 'string' && obj['reason'].trim().length > 0
+    ? obj['reason'].trim().slice(0, 500)
+    : 'Evaluated by AI model';
+
+  const toStringArray = (val: unknown): string[] =>
+    Array.isArray(val) ? val.map((item) => String(item).trim()).filter(Boolean) : [];
+
+  const rawBudgetSignal = typeof obj['budget_signal'] === 'string' ? obj['budget_signal'].trim().toLowerCase() : '';
+  const budget_signal =
+    rawBudgetSignal === 'stated' || rawBudgetSignal === 'hinted' || rawBudgetSignal === 'none'
+      ? rawBudgetSignal
+      : 'none';
+
+  const rawAmount = obj['budget_amount'];
+  let budget_amount: number | null = null;
+  if (typeof rawAmount === 'number' && Number.isFinite(rawAmount)) {
+    budget_amount = rawAmount;
+  } else if (typeof rawAmount === 'string') {
+    const parsedNum = Number(rawAmount.replace(/[^0-9.-]/g, ''));
+    if (Number.isFinite(parsedNum) && parsedNum > 0) budget_amount = parsedNum;
+  }
+
+  const rawFlags = Array.isArray(obj['red_flags']) ? obj['red_flags'] : [];
+  const red_flags = rawFlags
+    .map((f) => String(f).trim().toLowerCase())
+    .filter((f) => VALID_RED_FLAGS.has(f));
+
+  const rawDraft = typeof obj['draft_line'] === 'string' ? obj['draft_line'].trim().slice(0, 300) : '';
+
+  return {
+    score,
+    reason: rawReason,
+    tags: toStringArray(obj['tags']),
+    service_match: typeof obj['service_match'] === 'string' ? obj['service_match'] : '',
+    tech_stack: toStringArray(obj['tech_stack']),
+    budget_signal,
+    budget_amount,
+    currency: typeof obj['currency'] === 'string' && obj['currency'].trim() ? obj['currency'].trim() : null,
+    country: typeof obj['country'] === 'string' && obj['country'].trim() ? obj['country'].trim() : null,
+    red_flags,
+    draft_line: rawDraft,
+  };
+}
+
 // ─── Custom error types ───────────────────────────────────────────────────────
 
 export class RateLimitError extends Error {
@@ -280,7 +340,7 @@ export async function scoreWithChain(
         timeoutMs
       );
 
-      // Parse and validate JSON (extract from code fences if model wrapped it)
+      // Parse and validate JSON (extract from code fences and sanitize minor formatting quirks)
       let parsed: unknown;
       try {
         parsed = JSON.parse(extractJsonString(result.content));
@@ -288,7 +348,7 @@ export async function scoreWithChain(
         throw new ParseError('Invalid JSON response');
       }
 
-      const validated = ScoringOutputSchema.parse(parsed);
+      const validated = ScoringOutputSchema.parse(normalizeScoringJson(parsed));
 
       // Success — update counters
       const prevStatus = status ?? { requests_today: 0, leads_scored_today: 0, errors_today: 0, consecutive_failures: 0 };

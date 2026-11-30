@@ -48,25 +48,13 @@ export async function scoreUnscored(
 
   for (const lead of leads as Array<{ id: string; module: string; source: string; source_url: string; title: string; body: string; search_profile_id: string | null }>) {
     try {
-      // Load model chain for this module (fall back to any enabled model if none set for this module)
-      let { data: models } = await supabase
+      // Strictly load enabled model chain for this lead's module only (web vs maps kept separate)
+      const { data: models } = await supabase
         .from('model_chain')
         .select('*')
         .eq('module', lead.module)
         .eq('enabled', true)
         .order('priority', { ascending: true });
-
-      if (!models || models.length === 0) {
-        const { data: fallbackModels } = await supabase
-          .from('model_chain')
-          .select('*')
-          .eq('enabled', true)
-          .order('priority', { ascending: true });
-        if (fallbackModels && fallbackModels.length > 0) {
-          console.log(`[scorer] No models for module ${lead.module}, falling back to other configured models.`);
-          models = fallbackModels;
-        }
-      }
 
       if (!models || models.length === 0) {
         console.warn(`[scorer] No models for module ${lead.module}, skipping lead ${lead.id}`);

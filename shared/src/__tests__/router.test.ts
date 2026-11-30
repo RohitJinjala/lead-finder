@@ -460,44 +460,6 @@ describe('scoreWithChain — schema validation', () => {
   });
 });
 
-describe('scoreWithChain — HTTP 400 fallback without response_format & fenced JSON', () => {
-  it('retries without response_format on 400 and extracts markdown-fenced JSON', async () => {
-    let attempt = 0;
-    global.fetch = vi.fn().mockImplementation((_url, init) => {
-      attempt++;
-      const body = JSON.parse((init as RequestInit).body as string);
-      if (attempt === 1) {
-        expect(body.response_format).toEqual({ type: 'json_object' });
-        return Promise.resolve({
-          status: 400,
-          ok: false,
-          headers: { get: () => null },
-          text: () => Promise.resolve('response_format not supported'),
-        });
-      }
-      expect(body.response_format).toBeUndefined();
-      return Promise.resolve({
-        status: 200,
-        ok: true,
-        headers: { get: () => null },
-        json: () =>
-          Promise.resolve({
-            choices: [
-              {
-                message: { content: '```json\n' + JSON.stringify(validScoringOutput) + '\n```' },
-                finish_reason: 'stop',
-              },
-            ],
-          }),
-      });
-    });
-
-    const result = await scoreWithChain(lead, [makeModel()], ctx, makeDeps());
-    expect(result.output.score).toBe(85);
-    expect(attempt).toBe(2);
-  });
-});
-
 describe('scoreWithChain — prompt injection', () => {
   it('processes lead containing injection attempt without crash or special treatment', async () => {
     const injectionLead: LeadTextInput = {
@@ -568,5 +530,43 @@ describe('scoreWithChain — HTTP 400 fallback without response_format & fenced 
     const result = await scoreWithChain(lead, [makeModel()], ctx, makeDeps());
     expect(result.output.score).toBe(85);
     expect(attempt).toBe(2);
+  });
+
+  it('normalizes extra fields, float scores, and unknown red_flags from AI providers', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      json: () =>
+        Promise.resolve({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  score: 84.7,
+                  reason: 'Strong fit',
+                  tags: ['react'],
+                  service_match: 'Web App',
+                  tech_stack: ['React'],
+                  budget_signal: 'unknown_signal',
+                  budget_amount: '$2,500',
+                  currency: 'USD',
+                  country: 'US',
+                  red_flags: ['vague', 'not_a_known_flag'],
+                  draft_line: 'Hi there!',
+                  extra_field_from_llm: 'should be stripped',
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        }),
+    });
+
+    const result = await scoreWithChain(lead, [makeModel()], ctx, makeDeps());
+    expect(result.output.score).toBe(85);
+    expect(result.output.budget_signal).toBe('none');
+    expect(result.output.budget_amount).toBe(2500);
+    expect(result.output.red_flags).toEqual(['vague']);
   });
 });

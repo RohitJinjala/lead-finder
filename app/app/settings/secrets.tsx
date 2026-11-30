@@ -145,7 +145,7 @@ export default function SecretsScreen() {
   function handleDelete(secret: SecretMeta) {
     Alert.alert(
       'Delete Secret',
-      `Delete secret ${secret.name}? Any model or integration relying on it will stop working.`,
+      `Delete secret ${secret.name}? Any AI models in Model Chain using this key will also be removed.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -154,12 +154,15 @@ export default function SecretsScreen() {
           onPress: async () => {
             setLoading(true);
             try {
-              const { error } = await supabase.functions.invoke('delete-secret', {
+              const { data, error } = await supabase.functions.invoke('delete-secret', {
                 body: { name: secret.name },
               });
               if (error) throw error;
+              if (data?.error) throw new Error(data.error);
+              // Ensure client-side cleanup of linked model_chain rows even on older Edge Function deploys
+              await supabase.from('model_chain').delete().eq('secret_name', secret.name);
               await fetchSecrets();
-              showToast(`Deleted ${secret.name}`);
+              showToast(`Deleted ${secret.name} and linked models`);
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : 'Failed to delete secret';
               Alert.alert('Error', msg);

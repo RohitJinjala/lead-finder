@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { useTheme } from '../../src/hooks/useTheme';
 import { useLeads, type LeadFilters } from '../../src/hooks/useLeads';
 import { LeadCard } from '../../src/components/LeadCard';
-import type { LeadModule } from '../../src/types/lead';
+import { LeadDetailModal } from '../../src/components/LeadDetailModal';
+import type { Lead, LeadModule } from '../../src/types/lead';
 import { supabase } from '../../src/lib/supabase';
 
 type Tab = 'all' | 'acceptable' | 'rejected' | 'trash';
@@ -16,6 +17,7 @@ export default function LeadsScreen() {
   const [search, setSearch] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const [undoToast, setUndoToast] = useState<string | null>(null);
   const [undoAction, setUndoAction] = useState<(() => Promise<void>) | null>(null);
 
@@ -157,6 +159,48 @@ export default function LeadsScreen() {
     );
   }
 
+  function handleBulkDelete() {
+    const targetLeads = leads.filter((l) => selectedIds.has(l.id));
+    if (targetLeads.length === 0) return;
+
+    const listText = targetLeads
+      .map((l) => `• ${l.lead_code} · ${l.title.slice(0, 45)}`)
+      .join('\n');
+
+    Alert.alert(
+      `Delete ${targetLeads.length} leads?`,
+      `Move the following ${targetLeads.length} leads to Trash? You can restore them within 30 days.\n\n${listText}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const targetIdsArray = Array.from(selectedIds);
+            const { error: delError } = await supabase
+              .from('leads')
+              .update({ deleted_at: new Date().toISOString() })
+              .in('id', targetIdsArray);
+
+            if (delError) {
+              Alert.alert('Delete Failed', delError.message);
+              return;
+            }
+
+            setSelectedIds(new Set());
+            setSelectMode(false);
+            refetch();
+
+            showToastWithUndo(`Moved ${targetLeads.length} leads to Trash`, async () => {
+              await supabase.from('leads').update({ deleted_at: null }).in('id', targetIdsArray);
+              refetch();
+            });
+          },
+        },
+      ]
+    );
+  }
+
   return (
     <View style={styles.container} accessibilityLabel="Leads screen">
       {/* Undo Toast */}
@@ -245,6 +289,15 @@ export default function LeadsScreen() {
             >
               <Text style={styles.bulkActionText}>Reject ({selectedIds.size})</Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.bulkActionButton, { backgroundColor: '#991b1b' }, selectedIds.size === 0 && styles.btnDisabled]}
+              onPress={handleBulkDelete}
+              disabled={selectedIds.size === 0}
+              accessibilityRole="button"
+              accessibilityLabel="Delete selected leads"
+            >
+              <Text style={styles.bulkActionText}>Delete ({selectedIds.size})</Text>
+            </TouchableOpacity>
           </View>
         </View>
       )}
@@ -308,12 +361,21 @@ export default function LeadsScreen() {
               selectable={selectMode}
               selected={selectedIds.has(item.id)}
               onToggleSelect={() => toggleLeadSelection(item.id)}
+              onOpenDetail={(l) => setActiveLead(l)}
             />
           )}
           contentContainerStyle={styles.list}
           accessibilityLabel="Leads list"
         />
       )}
+
+      {/* Single shared LeadDetailModal so opening one lead closes any previous lead */}
+      <LeadDetailModal
+        lead={activeLead}
+        visible={activeLead !== null}
+        onClose={() => setActiveLead(null)}
+        onRefresh={refetch}
+      />
     </View>
   );
 }
@@ -376,6 +438,8 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     },
     bulkActionBar: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 12,
@@ -391,6 +455,7 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     },
     bulkButtonsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 6,
     },

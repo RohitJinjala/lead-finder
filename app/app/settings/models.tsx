@@ -57,7 +57,7 @@ const PROVIDER_PRESETS: Record<string, { base_url: string; default_model: string
   },
   openrouter: {
     base_url: 'https://openrouter.ai/api/v1',
-    default_model: 'anthropic/claude-3.5-haiku',
+    default_model: 'meta-llama/llama-3.3-70b-instruct:free',
     default_secret: 'OPENROUTER_API_KEY',
   },
   custom: {
@@ -338,22 +338,48 @@ export default function ModelsScreen() {
   }
 
   function handleDelete(model: ModelItem) {
-    Alert.alert('Delete Model', `Remove ${model.name} from ${selectedModule} model chain?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            const { error } = await supabase.from('model_chain').delete().eq('id', model.id);
-            if (error) throw error;
-            await fetchModels();
-          } catch (err: unknown) {
-            Alert.alert('Error', getErrorMessage(err, 'Failed to delete model'));
-          }
+    Alert.alert(
+      'Delete Model',
+      `Remove "${model.name}" from ${selectedModule} chain? You can also delete the saved API key (${model.secret_name}).`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove Model Only',
+          onPress: async () => {
+            try {
+              const { error } = await supabase.from('model_chain').delete().eq('id', model.id);
+              if (error) throw error;
+              await fetchModels();
+            } catch (err: unknown) {
+              Alert.alert('Error', getErrorMessage(err, 'Failed to delete model'));
+            }
+          },
         },
-      },
-    ]);
+        {
+          text: 'Delete Model & API Key',
+          style: 'destructive',
+          onPress: async () => {
+            setLoading(true);
+            try {
+              const { error: modelErr } = await supabase.from('model_chain').delete().eq('id', model.id);
+              if (modelErr) throw modelErr;
+              const { data: secData, error: secErr } = await supabase.functions.invoke('delete-secret', {
+                body: { name: model.secret_name },
+              });
+              if (secErr) throw secErr;
+              if (secData?.error) throw new Error(secData.error);
+              await fetchModels();
+              await fetchSavedSecrets();
+              Alert.alert('Deleted', `Removed ${model.name} and deleted ${model.secret_name}.`);
+            } catch (err: unknown) {
+              Alert.alert('Error', getErrorMessage(err, 'Failed to delete model and key'));
+            } finally {
+              setLoading(false);
+            }
+          },
+        },
+      ]
+    );
   }
 
   async function handleTestModel(model: ModelItem) {
@@ -604,7 +630,15 @@ export default function ModelsScreen() {
                 <Text style={styles.modelMeta}>
                   {m.provider.toUpperCase()} · {m.model_id}
                 </Text>
-                <Text style={styles.modelSecret}>Key: {m.secret_name}</Text>
+                {(() => {
+                  const matchedSecret = savedSecrets.find((s) => s.name === m.secret_name);
+                  return (
+                    <Text style={[styles.modelSecret, !matchedSecret && savedSecrets.length > 0 && { color: '#b91c1c' }]}>
+                      Key: {m.secret_name}{' '}
+                      {matchedSecret ? `(${matchedSecret.masked_preview} · ${matchedSecret.status})` : '(check Secrets)'}
+                    </Text>
+                  );
+                })()}
               </View>
 
               <Switch
