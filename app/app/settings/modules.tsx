@@ -6,11 +6,11 @@ import {
   ScrollView,
   TouchableOpacity,
   Switch,
-  Alert,
   ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
 import { navigateBackSafely } from '../../src/utils/navigation';
 
@@ -33,6 +33,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 
 export default function ModulesScreen() {
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -122,11 +123,11 @@ export default function ModulesScreen() {
         }
       }
 
-      Alert.alert('Saved', 'Module configuration updated successfully.');
+      showToast({ message: 'Module settings saved', type: 'success' });
     } catch (err: unknown) {
       revert();
       const msg = getErrorMessage(err, 'Failed to update settings');
-      Alert.alert('Save Failed', msg);
+      showToast({ message: msg, type: 'error' });
     } finally {
       setSaving(false);
     }

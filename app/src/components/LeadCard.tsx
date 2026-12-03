@@ -1,6 +1,7 @@
 import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert, Platform } from 'react-native';
 import { useState } from 'react';
 import { useTheme } from '../hooks/useTheme';
+import { useToast } from '../hooks/useToast';
 import type { Lead } from '../types/lead';
 import { supabase } from '../lib/supabase';
 import { LeadDetailModal } from './LeadDetailModal';
@@ -96,6 +97,7 @@ export function LeadCard({
   onOpenDetail,
 }: LeadCardProps) {
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const [popupVisible, setPopupVisible] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [undoTimeout, setUndoTimeout] = useState<ReturnType<typeof setTimeout> | null>(null);
@@ -353,10 +355,8 @@ export function LeadCard({
     if (!lead.draft_line) return;
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
       void navigator.clipboard.writeText(lead.draft_line);
-      Alert.alert('Copied', 'Opening draft line copied to clipboard.');
-    } else {
-      Alert.alert('Draft Opening Line', lead.draft_line);
     }
+    showToast({ message: 'Opening draft line copied', type: 'success' });
   }
 
   const scoreColor = getScoreColor(lead.score, colors);

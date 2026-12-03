@@ -10,6 +10,7 @@ import {
   Switch,
 } from 'react-native';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 
@@ -89,6 +90,7 @@ function looksLikeRawApiKey(val: string): boolean {
 
 export default function ModelsScreen() {
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const router = useRouter();
   const params = useLocalSearchParams<{ module?: string }>();
   const initialModule = params.module === 'maps' ? 'maps' : 'web';
@@ -295,10 +297,10 @@ export default function ModelsScreen() {
       setFormTestResult(null);
       await fetchModels();
       await fetchSavedSecrets();
-      Alert.alert('Saved', `${cleanName} added to ${selectedModule} chain.`);
+      showToast({ message: `${cleanName} added to ${selectedModule} chain`, type: 'success' });
     } catch (err: unknown) {
       const msg = getErrorMessage(err, 'Failed to add model');
-      Alert.alert('Error', msg);
+      showToast({ message: msg, type: 'error' });
     } finally {
       setLoading(false);
     }
@@ -370,9 +372,9 @@ export default function ModelsScreen() {
               if (secData?.error) throw new Error(secData.error);
               await fetchModels();
               await fetchSavedSecrets();
-              Alert.alert('Deleted', `Removed ${model.name} and deleted ${model.secret_name}.`);
+              showToast({ message: `Removed ${model.name} and deleted ${model.secret_name}`, type: 'success' });
             } catch (err: unknown) {
-              Alert.alert('Error', getErrorMessage(err, 'Failed to delete model and key'));
+              showToast({ message: getErrorMessage(err, 'Failed to delete model and key'), type: 'error' });
             } finally {
               setLoading(false);
             }

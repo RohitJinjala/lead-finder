@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
 
 interface SecretMeta {
@@ -23,9 +24,9 @@ interface SecretMeta {
 
 export default function SecretsScreen() {
   const { colors } = useTheme();
+  const { showToast: triggerToast } = useToast();
   const [secrets, setSecrets] = useState<SecretMeta[]>([]);
   const [loading, setLoading] = useState(false);
-  const [undoToast, setUndoToast] = useState<string | null>(null);
 
   // New Secret Modal / Form State
   const [secretName, setSecretName] = useState('');
@@ -81,11 +82,8 @@ export default function SecretsScreen() {
     }
   }
 
-  function showToast(msg: string) {
-    setUndoToast(msg);
-    setTimeout(() => {
-      setUndoToast(null);
-    }, 4000);
+  function showToast(msg: string, type: 'success' | 'error' | 'info' = 'success') {
+    triggerToast({ message: msg, type });
   }
 
   async function executeSaveSecret(name: string) {
@@ -339,10 +337,10 @@ export default function SecretsScreen() {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
       await fetchSecrets();
-      Alert.alert('Success ✅', 'Test notification sent to Telegram!');
+      showToast('Test alert sent to Telegram!', 'success');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to send test alert';
-      Alert.alert('Telegram Test Failed ❌', msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -356,13 +354,6 @@ export default function SecretsScreen() {
       <Text style={styles.screenSubtitle}>
         Write-only dynamic secrets. Values are never returned or stored in plain text.
       </Text>
-
-      {/* Undo Toast */}
-      {undoToast && (
-        <View style={styles.undoToast} accessibilityLiveRegion="polite">
-          <Text style={styles.undoToastText}>{undoToast}</Text>
-        </View>
-      )}
 
       {/* AI Model Keys Section */}
       <View style={styles.section}>

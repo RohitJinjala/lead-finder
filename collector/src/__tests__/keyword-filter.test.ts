@@ -43,5 +43,25 @@ describe('passesKeywordFilter', () => {
       exclusions: [],
     })).toBe(true);
   });
+
+  it('drops [For Hire] ads and full-time salaried job posts when freelanceOnly is true', () => {
+    expect(passesKeywordFilter('[For Hire] Senior React Developer available', 'DM me for web work', {
+      keywords: ['react'],
+      exclusions: [],
+      freelanceOnly: true,
+    })).toBe(false);
+
+    expect(passesKeywordFilter('Staff React Engineer (Full-Time, 401k, Health Insurance)', 'Base salary $160k W-2', {
+      keywords: ['react'],
+      exclusions: [],
+      freelanceOnly: true,
+    })).toBe(false);
+
+    expect(passesKeywordFilter('Need a React website for my roofing business', 'Looking for a freelance contractor, fixed price $1500', {
+      keywords: ['react', 'website'],
+      exclusions: [],
+      freelanceOnly: true,
+    })).toBe(true);
+  });
 });
 

@@ -135,4 +135,25 @@ describe('LocationsAndNichesScreen', () => {
     expect(screen.getByText('Geographical Attribution')).toBeTruthy();
     expect(screen.getByText(/© OpenStreetMap contributors/)).toBeTruthy();
   });
+
+  it('supports adding and removing custom niches and choosing an active location preset', async () => {
+    renderScreen();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Use preset California Tech Centers')).toBeTruthy();
+    });
+
+    const nichesTab = screen.getByLabelText('Niches Tab');
+    fireEvent.press(nichesTab);
+
+    fireEvent.press(screen.getByLabelText('Add custom niche'));
+    fireEvent.changeText(screen.getByLabelText('New niche name'), 'Roofing Contractor');
+    fireEvent.changeText(screen.getByLabelText('New niche offer'), 'Quote-ready roofing site');
+    fireEvent.press(screen.getByLabelText('Save custom niche'));
+
+    await waitFor(() => {
+      expect(screen.getByText('Roofing Contractor')).toBeTruthy();
+      expect(screen.getByLabelText('Remove niche Roofing Contractor')).toBeTruthy();
+    });
+  });
 });

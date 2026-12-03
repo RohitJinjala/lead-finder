@@ -23,15 +23,21 @@ export async function loadSettings(supabase: SupabaseClient): Promise<CollectorS
     console.warn('[settings] Could not load user settings, using defaults:', userError.message);
   }
 
-  // Load approved plans (most recent approved version per module)
+  // Load approved plans (prefer user_settings pointer, fallback to most recent approved version)
   const { data: plans } = await supabase
     .from('search_plans')
     .select('id, profile_id, version, approved, search_profiles(module)')
     .eq('approved', true)
     .order('version', { ascending: false });
 
-  const webPlan = plans?.find((p) => (p.search_profiles as unknown as { module: string } | null)?.module === 'web') ?? null;
-  const mapsPlan = plans?.find((p) => (p.search_profiles as unknown as { module: string } | null)?.module === 'maps') ?? null;
+  const webPointer = userSettings?.['web_approved_plan_id'] as string | null | undefined;
+  const mapsPointer = userSettings?.['maps_approved_plan_id'] as string | null | undefined;
+
+  const webPlans = (plans ?? []).filter((p) => (p.search_profiles as unknown as { module: string } | null)?.module === 'web');
+  const mapsPlans = (plans ?? []).filter((p) => (p.search_profiles as unknown as { module: string } | null)?.module === 'maps');
+
+  const webPlan = (webPointer ? webPlans.find((p) => p.id === webPointer) : undefined) ?? webPlans[0] ?? null;
+  const mapsPlan = (mapsPointer ? mapsPlans.find((p) => p.id === mapsPointer) : undefined) ?? mapsPlans[0] ?? null;
 
   // Check if daily cleanup is due (last_cleanup_at was more than 20 hours ago)
   const lastCleanup = userSettings?.['last_cleanup_at'] as string | null;

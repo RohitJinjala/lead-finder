@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react-nativ
 import { Alert } from 'react-native';
 import DealsScreen from '../../app/(tabs)/deals';
 import { ThemeContext } from '../hooks/useTheme';
+import { ToastProvider } from '../hooks/useToast';
 import { lightColors } from '../types/theme';
 
 jest.mock('../lib/supabase', () => {
@@ -82,7 +83,9 @@ const mockTheme = {
 function renderScreen() {
   return render(
     <ThemeContext.Provider value={mockTheme}>
-      <DealsScreen />
+      <ToastProvider>
+        <DealsScreen />
+      </ToastProvider>
     </ThemeContext.Provider>
   );
 }

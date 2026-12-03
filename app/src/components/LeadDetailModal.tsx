@@ -14,9 +14,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatHtmlToReadableText } from '@lead-finder/shared';
 import { useTheme } from '../hooks/useTheme';
+import { useToast } from '../hooks/useToast';
 import { supabase } from '../lib/supabase';
 import type { Lead } from '../types/lead';
 import { resolveLeadContacts } from '../utils/leadContacts';
+import { ActionButton } from './ActionButton';
 
 interface LeadDetailModalProps {
   lead: Lead | null;
@@ -53,6 +55,7 @@ function getScoreBadgeColor(score: number | null, colors: ReturnType<typeof useT
 
 export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetailModalProps) {
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const [notes, setNotes] = useState(lead?.notes ?? '');
   const [savingNotes, setSavingNotes] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
@@ -87,10 +90,8 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
     if (!lead?.draft_line) return;
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
       void navigator.clipboard.writeText(lead.draft_line);
-      Alert.alert('Copied', 'Draft pitch line copied to clipboard.');
-    } else {
-      Alert.alert('Draft Opening Line', lead.draft_line);
     }
+    showToast({ message: 'Draft pitch line copied', type: 'success' });
   }
 
   async function updateLeadStatus(updates: Record<string, unknown>, successMsg: string) {
@@ -99,11 +100,11 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
     try {
       const { error } = await supabase.from('leads').update(updates).eq('id', lead.id);
       if (error) throw error;
-      Alert.alert('Updated', successMsg);
+      showToast({ message: successMsg, type: 'success' });
       onRefresh();
       onClose();
     } catch (err: unknown) {
-      Alert.alert('Error', getErrorMsg(err, 'Failed to update lead.'));
+      showToast({ message: getErrorMsg(err, 'Failed to update lead.'), type: 'error' });
     } finally {
       setActionLoading(false);
     }
@@ -121,13 +122,13 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
       }
       const { error } = await supabase.from('leads').update({ follow_up_at: targetIso }).eq('id', lead.id);
       if (error) throw error;
-      Alert.alert(
-        'Follow-up Updated',
-        targetIso ? `Follow-up reminder set for ${targetIso.slice(0, 10)} (visible in Calendar).` : 'Follow-up cleared.'
-      );
+      showToast({
+        message: targetIso ? `Follow-up set for ${targetIso.slice(0, 10)}` : 'Follow-up cleared',
+        type: 'success',
+      });
       onRefresh();
     } catch (err: unknown) {
-      Alert.alert('Error', getErrorMsg(err, 'Failed to set follow-up.'));
+      showToast({ message: getErrorMsg(err, 'Failed to set follow-up.'), type: 'error' });
     } finally {
       setActionLoading(false);
     }
@@ -158,11 +159,11 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
       );
       if (dealError) throw dealError;
 
-      Alert.alert('Won → Deal Created', `${lead.lead_code} moved to Live Deals.`);
+      showToast({ message: `${lead.lead_code} moved to Live Deals`, type: 'success' });
       onRefresh();
       onClose();
     } catch (err: unknown) {
-      Alert.alert('Error', getErrorMsg(err, 'Failed to convert to deal.'));
+      showToast({ message: getErrorMsg(err, 'Failed to convert to deal.'), type: 'error' });
     } finally {
       setActionLoading(false);
     }
@@ -189,10 +190,10 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
         .update({ notes: notes.trim() || null })
         .eq('id', lead.id);
       if (error) throw error;
-      Alert.alert('Saved', 'Notes saved.');
+      showToast({ message: 'Lead notes saved', type: 'success' });
       onRefresh();
     } catch (err: unknown) {
-      Alert.alert('Error', getErrorMsg(err, 'Failed to save notes.'));
+      showToast({ message: getErrorMsg(err, 'Failed to save notes.'), type: 'error' });
     } finally {
       setSavingNotes(false);
     }
@@ -533,15 +534,16 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
               numberOfLines={3}
               accessibilityLabel="Lead notes editor"
             />
-            <TouchableOpacity
+            <ActionButton
+              label="Save Note"
+              loading={savingNotes}
+              loadingLabel="Saving..."
               style={styles.saveNotesBtn}
+              textStyle={styles.saveNotesBtnText}
               onPress={() => void handleSaveNotes()}
-              disabled={savingNotes}
               accessibilityRole="button"
               accessibilityLabel="Save lead notes"
-            >
-              <Text style={styles.saveNotesBtnText}>{savingNotes ? 'Saving...' : 'Save Note'}</Text>
-            </TouchableOpacity>
+            />
           </View>
         </ScrollView>
       </SafeAreaView>

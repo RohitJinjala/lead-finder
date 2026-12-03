@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,52 +10,82 @@ import {
   Switch,
   ActivityIndicator,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
+import { navigateBackSafely } from '../../src/utils/navigation';
+import { ActionButton } from '../../src/components/ActionButton';
 
 interface SearchPlanData {
+  name?: string;
   keywords: string[];
   exclusions: string[];
   subreddits: string[];
   countries: string[];
   sources: Record<string, boolean>;
+  active_preset_id?: string | null;
 }
+
+interface SavedSearchPlanRow {
+  id: string;
+  profile_id: string;
+  version: number;
+  approved: boolean;
+  approved_at?: string | null;
+  created_at?: string;
+  plan: SearchPlanData;
+}
+
+const DEFAULT_WEB_PLAN: SearchPlanData = {
+  name: 'Freelance Web & App Clients',
+  keywords: ['react', 'node', 'next.js', 'react native', 'website', 'web app', 'mobile app', 'mvp'],
+  exclusions: ['full-time', 'full time', 'w2', 'on-site', 'salary', 'wordpress', 'intern', 'unpaid', 'equity only'],
+  subreddits: ['forhire', 'freelance_forhire', 'hireaprogrammer', 'smallbusiness', 'entrepreneur'],
+  countries: ['US', 'UK', 'CA', 'EU', 'AU'],
+  sources: {
+    reddit: true,
+    hackernews: true,
+    remoteok: true,
+    weworkremotely: true,
+    remotive: true,
+  },
+};
+
+const DEFAULT_MAPS_PLAN: SearchPlanData = {
+  name: 'Local Business Web Audit',
+  keywords: [],
+  exclusions: [],
+  subreddits: [],
+  countries: ['US', 'UK', 'IN', 'CA', 'AU'],
+  sources: {},
+};
 
 export default function SearchProfilesScreen() {
   const { colors } = useTheme();
+  const { showToast } = useToast();
+  const router = useRouter();
+
   const [selectedModule, setSelectedModule] = useState<'web' | 'maps'>('web');
-  const [brief, setBrief] = useState('React, React Native, Node.js, MERN, or .NET projects, budget above $500, US/UK/EU, no WordPress');
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [brief, setBrief] = useState(
+    'Freelance React, React Native, Next.js, or Node.js projects & small-business websites/apps, budget above $500, no full-time jobs'
+  );
   const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const [savedPlans, setSavedPlans] = useState<SavedSearchPlanRow[]>([]);
   const [activePlanVersion, setActivePlanVersion] = useState<number | null>(null);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
 
-  // Proposal Plan State
-  const [plan, setPlan] = useState<SearchPlanData>({
-    keywords: ['react', 'node', 'express', 'mern', 'react native', '.net', 'api'],
-    exclusions: ['wordpress', 'php', 'intern', 'unpaid', 'equity only'],
-    subreddits: ['forhire', 'hiring', 'freelance'],
-    countries: ['US', 'UK', 'CA', 'EU', 'AU'],
-    sources: {
-      reddit: true,
-      hackernews: true,
-      remoteok: true,
-      weworkremotely: true,
-      remotive: true,
-    },
-  });
-
-  // Inputs for adding new chips
+  const [plan, setPlan] = useState<SearchPlanData>(DEFAULT_WEB_PLAN);
   const [newKeyword, setNewKeyword] = useState('');
   const [newExclusion, setNewExclusion] = useState('');
   const [newSubreddit, setNewSubreddit] = useState('');
 
-  useEffect(() => {
-    fetchActivePlan();
-  }, [selectedModule]);
-
-  async function fetchActivePlan() {
+  const fetchPlans = useCallback(async () => {
     setLoading(true);
     try {
-      // Find profile
       const { data: profile } = await supabase
         .from('search_profiles')
         .select('id, brief')
@@ -63,35 +93,96 @@ export default function SearchProfilesScreen() {
         .maybeSingle();
 
       if (profile) {
+        setProfileId(profile.id);
         setBrief(profile.brief);
-        // Find approved plan
-        const { data: approvedPlan } = await supabase
-          .from('search_plans')
-          .select('version, plan')
-          .eq('profile_id', profile.id)
-          .eq('approved', true)
-          .order('version', { ascending: false })
-          .maybeSingle();
 
-        if (approvedPlan) {
-          setActivePlanVersion(approvedPlan.version);
-          setPlan(approvedPlan.plan as SearchPlanData);
+        const { data: listData } = await supabase
+          .from('search_plans')
+          .select('id, profile_id, version, plan, approved, approved_at, created_at')
+          .eq('profile_id', profile.id)
+          .order('version', { ascending: false });
+
+        const rows = (listData as SavedSearchPlanRow[] | null) ?? [];
+        setSavedPlans(rows);
+
+        const approvedRow = rows.find((r) => r.approved) ?? rows[0];
+        if (approvedRow) {
+          setActivePlanVersion(approvedRow.approved ? approvedRow.version : null);
+          setEditingPlanId(approvedRow.id);
+          setPlan({
+            ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
+            ...approvedRow.plan,
+          });
+        } else {
+          setActivePlanVersion(null);
+          setEditingPlanId(null);
+          setPlan(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN);
         }
+      } else {
+        setProfileId(null);
+        setSavedPlans([]);
+        setActivePlanVersion(null);
+        setEditingPlanId(null);
+        setPlan(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN);
       }
     } catch {
       // Offline fallback
     } finally {
       setLoading(false);
     }
+  }, [selectedModule]);
+
+  useEffect(() => {
+    void fetchPlans();
+  }, [fetchPlans]);
+
+  async function ensureProfileId(): Promise<string> {
+    if (profileId) {
+      await supabase
+        .from('search_profiles')
+        .update({ brief: brief.trim(), updated_at: new Date().toISOString() })
+        .eq('id', profileId);
+      return profileId;
+    }
+
+    const { data: existingProfile } = await supabase
+      .from('search_profiles')
+      .select('id')
+      .eq('module', selectedModule)
+      .maybeSingle();
+
+    if (existingProfile) {
+      await supabase
+        .from('search_profiles')
+        .update({ brief: brief.trim(), updated_at: new Date().toISOString() })
+        .eq('id', existingProfile.id);
+      setProfileId(existingProfile.id);
+      return existingProfile.id;
+    }
+
+    const { data: newProfile, error: profError } = await supabase
+      .from('search_profiles')
+      .insert({
+        module: selectedModule,
+        name: `${selectedModule.toUpperCase()} Profile`,
+        brief: brief.trim(),
+        active: true,
+      })
+      .select('id')
+      .single();
+
+    if (profError) throw profError;
+    setProfileId(newProfile.id);
+    return newProfile.id;
   }
 
   async function handleGenerateProposal() {
     if (!brief.trim()) {
-      Alert.alert('Error', 'Please enter a client brief first.');
+      showToast({ message: 'Please enter a client brief first.', type: 'error' });
       return;
     }
 
-    setLoading(true);
+    setBusyAction('generate');
     try {
       const { data, error } = await supabase.functions.invoke('generate-plan', {
         body: { module: selectedModule, brief: brief.trim() },
@@ -99,60 +190,54 @@ export default function SearchProfilesScreen() {
 
       if (error) throw error;
       if (data?.plan) {
-        setPlan(data.plan);
-        Alert.alert('Proposal Generated', 'Review the suggested chips below and tap Approve when ready.');
+        setPlan((prev) => ({
+          ...prev,
+          ...data.plan,
+          name: prev.name || `Proposal (${selectedModule.toUpperCase()})`,
+        }));
+        showToast({ message: 'Filter proposal generated — review & save below.', type: 'success' });
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to generate proposal';
-      Alert.alert('Notice', `Using baseline plan: ${msg}`);
+      showToast({ message: `Using current baseline: ${msg}`, type: 'info' });
     } finally {
-      setLoading(false);
+      setBusyAction(null);
     }
   }
 
-  async function handleApprovePlan() {
-    setLoading(true);
+  async function syncActivePlanPointer(targetPlanId: string, profId: string) {
+    await supabase
+      .from('search_plans')
+      .update({ approved: false })
+      .eq('profile_id', profId)
+      .neq('id', targetPlanId);
+
+    await supabase
+      .from('search_plans')
+      .update({ approved: true, approved_at: new Date().toISOString() })
+      .eq('id', targetPlanId);
+
+    const updateField = selectedModule === 'web' ? 'web_approved_plan_id' : 'maps_approved_plan_id';
+    await supabase
+      .from('user_settings')
+      .update({ [updateField]: targetPlanId })
+      .neq('id', '00000000-0000-0000-0000-000000000000');
+  }
+
+  async function handleSaveAsNewAndApprove() {
+    setBusyAction('approve');
     try {
-      // 1. Get or create search profile
-      let profileId: string;
-      const { data: existingProfile } = await supabase
-        .from('search_profiles')
-        .select('id')
-        .eq('module', selectedModule)
-        .maybeSingle();
+      const profId = await ensureProfileId();
+      const maxVer = savedPlans.reduce((m, r) => Math.max(m, r.version), activePlanVersion ?? 0);
+      const nextVersion = maxVer + 1;
+      const cleanName = plan.name?.trim() || `${selectedModule.toUpperCase()} Plan v${nextVersion}`;
 
-      if (existingProfile) {
-        profileId = existingProfile.id;
-        await supabase
-          .from('search_profiles')
-          .update({ brief: brief.trim(), updated_at: new Date().toISOString() })
-          .eq('id', profileId);
-      } else {
-        const { data: newProfile, error: profError } = await supabase
-          .from('search_profiles')
-          .insert({
-            module: selectedModule,
-            name: `${selectedModule.toUpperCase()} Profile`,
-            brief: brief.trim(),
-            active: true,
-          })
-          .select('id')
-          .single();
-
-        if (profError) throw profError;
-        profileId = newProfile.id;
-      }
-
-      // 2. Compute next version number
-      const nextVersion = (activePlanVersion ?? 0) + 1;
-
-      // 3. Insert approved search plan
       const { data: savedPlan, error: planError } = await supabase
         .from('search_plans')
         .insert({
-          profile_id: profileId,
+          profile_id: profId,
           version: nextVersion,
-          plan: plan,
+          plan: { ...plan, name: cleanName },
           approved: true,
           approved_at: new Date().toISOString(),
         })
@@ -161,26 +246,127 @@ export default function SearchProfilesScreen() {
 
       if (planError) throw planError;
 
-      // 4. Update user_settings pointer
-      const updateField = selectedModule === 'web' ? 'web_approved_plan_id' : 'maps_approved_plan_id';
-      await supabase
-        .from('user_settings')
-        .update({ [updateField]: savedPlan.id })
-        .neq('id', '00000000-0000-0000-0000-000000000000');
-
+      await syncActivePlanPointer(savedPlan.id, profId);
       setActivePlanVersion(savedPlan.version);
-      Alert.alert('Plan Approved', `Plan v${savedPlan.version} is now active. The collector will use this plan.`);
+      setEditingPlanId(savedPlan.id);
+      await fetchPlans();
+      showToast({ message: `Saved & activated "${cleanName}" (v${savedPlan.version})`, type: 'success' });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to approve plan';
-      Alert.alert('Error', msg);
+      const msg = err instanceof Error ? err.message : 'Failed to save plan';
+      showToast({ message: msg, type: 'error' });
     } finally {
-      setLoading(false);
+      setBusyAction(null);
     }
+  }
+
+  async function handleUpdateEditedPlan() {
+    if (!editingPlanId) {
+      await handleSaveAsNewAndApprove();
+      return;
+    }
+    setBusyAction('update');
+    try {
+      const profId = await ensureProfileId();
+      const target = savedPlans.find((p) => p.id === editingPlanId);
+      const cleanName = plan.name?.trim() || `Plan v${target?.version ?? 1}`;
+
+      const { error } = await supabase
+        .from('search_plans')
+        .update({ plan: { ...plan, name: cleanName } })
+        .eq('id', editingPlanId);
+
+      if (error) throw error;
+      if (target?.approved) {
+        await syncActivePlanPointer(editingPlanId, profId);
+      }
+      await fetchPlans();
+      showToast({ message: `Updated "${cleanName}"`, type: 'success' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update plan';
+      showToast({ message: msg, type: 'error' });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleActivateExistingPlan(target: SavedSearchPlanRow) {
+    setBusyAction(`activate:${target.id}`);
+    try {
+      await syncActivePlanPointer(target.id, target.profile_id);
+      setActivePlanVersion(target.version);
+      setEditingPlanId(target.id);
+      setPlan({
+        ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
+        ...target.plan,
+      });
+      await fetchPlans();
+      showToast({
+        message: `Activated ${target.plan.name || `Plan v${target.version}`}`,
+        type: 'success',
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to activate plan';
+      showToast({ message: msg, type: 'error' });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleSelectPlanToEdit(target: SavedSearchPlanRow) {
+    setEditingPlanId(target.id);
+    setPlan({
+      ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
+      ...target.plan,
+    });
+    showToast({
+      message: `Loaded "${target.plan.name || `Plan v${target.version}`}" into editor`,
+      type: 'info',
+    });
+  }
+
+  function handleStartNewDraft() {
+    setEditingPlanId(null);
+    const nextVer = savedPlans.reduce((m, r) => Math.max(m, r.version), 0) + 1;
+    setPlan({
+      ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
+      name: `${selectedModule.toUpperCase()} Custom Plan v${nextVer}`,
+    });
+    showToast({ message: 'Started new custom plan draft', type: 'info' });
+  }
+
+  function handleDeletePlan(target: SavedSearchPlanRow) {
+    const label = target.plan.name || `Plan v${target.version}`;
+    Alert.alert('Delete Search Plan', `Delete "${label}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            setBusyAction(`delete:${target.id}`);
+            try {
+              const { error } = await supabase.from('search_plans').delete().eq('id', target.id);
+              if (error) throw error;
+              if (editingPlanId === target.id) {
+                setEditingPlanId(null);
+              }
+              await fetchPlans();
+              showToast({ message: `Deleted "${label}"`, type: 'success' });
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'Failed to delete plan';
+              showToast({ message: msg, type: 'error' });
+            } finally {
+              setBusyAction(null);
+            }
+          })();
+        },
+      },
+    ]);
   }
 
   function addChip(category: 'keywords' | 'exclusions' | 'subreddits', value: string, clearFn: (s: string) => void) {
     if (!value.trim()) return;
-    const clean = value.trim().toLowerCase();
+    const clean = value.trim().replace(/^r\//i, '').toLowerCase();
     if (!plan[category].includes(clean)) {
       setPlan({ ...plan, [category]: [...plan[category], clean] });
     }
@@ -204,13 +390,23 @@ export default function SearchProfilesScreen() {
     });
   }
 
+  const nextVersionNumber = savedPlans.reduce((m, r) => Math.max(m, r.version), activePlanVersion ?? 0) + 1;
   const styles = getStyles(colors);
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <TouchableOpacity
+        onPress={() => navigateBackSafely(router)}
+        style={styles.backButton}
+        accessibilityRole="button"
+        accessibilityLabel="Back to settings"
+      >
+        <Text style={styles.backButtonText}>← Back</Text>
+      </TouchableOpacity>
+
       <Text style={styles.screenTitle}>Search Profiles & Plans</Text>
       <Text style={styles.screenSubtitle}>
-        The collector only runs approved plans. Edit proposal chips and tap Approve to activate.
+        Create multiple freelance plans, switch which plan is active anytime, or edit existing plans.
       </Text>
 
       {/* Module Switcher */}
@@ -245,38 +441,129 @@ export default function SearchProfilesScreen() {
         </Text>
         <Text style={styles.statusDescription}>
           {activePlanVersion
-            ? 'The collector is currently targeting leads using this approved plan.'
-            : 'Without an approved plan, the collector will skip this module and save no leads.'}
+            ? 'The collector uses whichever plan you choose below as Active.'
+            : 'Without an approved plan, the collector will skip this module.'}
         </Text>
       </View>
 
-      {/* Profile Brief Editor */}
+      {/* Saved Plans List with Choose / Edit / Delete */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>1. Plain-Language Brief</Text>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Saved Plans ({savedPlans.length})</Text>
+          <TouchableOpacity
+            style={styles.newDraftBtn}
+            onPress={handleStartNewDraft}
+            accessibilityRole="button"
+            accessibilityLabel="Create new plan"
+          >
+            <Text style={styles.newDraftBtnText}>+ New Plan</Text>
+          </TouchableOpacity>
+        </View>
+
+        {loading ? (
+          <ActivityIndicator color={colors.primary} style={{ marginVertical: 10 }} />
+        ) : savedPlans.length === 0 ? (
+          <Text style={styles.emptyText}>No saved plans yet. Customize below and tap Save & Activate.</Text>
+        ) : (
+          savedPlans.map((item) => {
+            const isEditingThis = editingPlanId === item.id;
+            const title = item.plan.name || `Plan v${item.version}`;
+            return (
+              <View
+                key={item.id}
+                style={[styles.planCard, item.approved && styles.planCardActive]}
+                accessibilityLabel={`Saved plan ${title}`}
+              >
+                <View style={styles.planCardTop}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.planCardTitle}>
+                      {title} · v{item.version}
+                    </Text>
+                    <Text style={styles.planCardMeta} numberOfLines={2}>
+                      Keywords: {(item.plan.keywords ?? []).slice(0, 6).join(', ') || 'None'}
+                    </Text>
+                    {selectedModule === 'web' && (
+                      <Text style={styles.planCardMeta} numberOfLines={1}>
+                        Subreddits: {(item.plan.subreddits ?? []).map((s) => `r/${s}`).join(', ') || 'Default'}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={[styles.badgePill, item.approved ? styles.badgeActive : styles.badgeSaved]}>
+                    <Text style={[styles.badgeText, item.approved ? styles.badgeActiveText : styles.badgeSavedText]}>
+                      {item.approved ? 'ACTIVE' : 'SAVED'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.planCardActions}>
+                  {!item.approved && (
+                    <ActionButton
+                      label="Use This"
+                      loading={busyAction === `activate:${item.id}`}
+                      style={[styles.smallBtn, { backgroundColor: colors.success }]}
+                      textStyle={styles.smallBtnText}
+                      onPress={() => void handleActivateExistingPlan(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Use plan ${title}`}
+                    />
+                  )}
+                  <ActionButton
+                    label={isEditingThis ? 'Editing' : 'Edit'}
+                    style={[styles.smallBtn, { backgroundColor: colors.primary + '18' }]}
+                    textStyle={[styles.smallBtnText, { color: colors.primary }]}
+                    onPress={() => handleSelectPlanToEdit(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit plan ${title}`}
+                  />
+                  <ActionButton
+                    label="Delete"
+                    loading={busyAction === `delete:${item.id}`}
+                    style={[styles.smallBtn, { backgroundColor: colors.error + '18' }]}
+                    textStyle={[styles.smallBtnText, { color: colors.error }]}
+                    onPress={() => handleDeletePlan(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete plan ${title}`}
+                  />
+                </View>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      {/* Plan Name & Brief Editor */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>1. Plan Name & Client Brief</Text>
+        <TextInput
+          style={styles.nameInput}
+          value={plan.name ?? ''}
+          onChangeText={(txt) => setPlan({ ...plan, name: txt })}
+          placeholder="Plan name (e.g. React Native & SaaS Clients)"
+          placeholderTextColor={colors.mutedForeground}
+          accessibilityLabel="Plan Name"
+        />
         <TextInput
           style={styles.briefInput}
           value={brief}
           onChangeText={setBrief}
           multiline
           numberOfLines={3}
-          placeholder="e.g. React/Node/MERN or .NET projects, budget above $500, US/UK/EU, no WordPress"
+          placeholder="e.g. Freelance React/Node/MERN or small-business web projects, budget above $500, no full-time jobs"
           placeholderTextColor={colors.mutedForeground}
           accessibilityLabel="Search Profile Brief"
         />
 
-        <TouchableOpacity
+        <ActionButton
+          label="✨ Propose Query Filters"
+          loading={busyAction === 'generate'}
+          loadingLabel="Generating..."
           style={styles.generateButton}
-          onPress={handleGenerateProposal}
-          disabled={loading}
+          textStyle={styles.generateButtonText}
+          spinnerColor={colors.text}
+          onPress={() => void handleGenerateProposal()}
           accessibilityRole="button"
           accessibilityLabel="Generate Query Proposal"
-        >
-          {loading ? (
-            <ActivityIndicator color="#ffffff" />
-          ) : (
-            <Text style={styles.generateButtonText}>✨ Propose Query Filters</Text>
-          )}
-        </TouchableOpacity>
+        />
       </View>
 
       {/* Editable Chips Section */}
@@ -314,7 +601,7 @@ export default function SearchProfilesScreen() {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>3. Exclusion Keywords (Drop Immediately)</Text>
+        <Text style={styles.sectionTitle}>3. Exclusion Keywords (Drop Full-Time Jobs & Noise)</Text>
         <View style={styles.chipsContainer}>
           {plan.exclusions.map((ex) => (
             <TouchableOpacity
@@ -349,7 +636,7 @@ export default function SearchProfilesScreen() {
       {selectedModule === 'web' && (
         <>
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>4. Subreddits</Text>
+            <Text style={styles.sectionTitle}>4. Subreddits (Business Owners & Freelance)</Text>
             <View style={styles.chipsContainer}>
               {plan.subreddits.map((sub) => (
                 <TouchableOpacity
@@ -397,18 +684,32 @@ export default function SearchProfilesScreen() {
         </>
       )}
 
-      {/* Approve Plan Button */}
-      <TouchableOpacity
-        style={styles.approveButton}
-        onPress={handleApprovePlan}
-        disabled={loading}
-        accessibilityRole="button"
-        accessibilityLabel="Approve Search Plan"
-      >
-        <Text style={styles.approveButtonText}>
-          ✓ Approve {selectedModule.toUpperCase()} Plan (Save as Plan v{(activePlanVersion ?? 0) + 1})
-        </Text>
-      </TouchableOpacity>
+      {/* Save / Approve Actions */}
+      <View style={styles.actionsFooter}>
+        {editingPlanId && (
+          <ActionButton
+            label="Save Changes to Selected Plan"
+            loading={busyAction === 'update'}
+            loadingLabel="Saving..."
+            style={styles.updateButton}
+            textStyle={styles.updateButtonText}
+            onPress={() => void handleUpdateEditedPlan()}
+            accessibilityRole="button"
+            accessibilityLabel="Save Changes to Plan"
+          />
+        )}
+
+        <ActionButton
+          label={`✓ Approve ${selectedModule.toUpperCase()} Plan (Save as Plan v${nextVersionNumber})`}
+          loading={busyAction === 'approve'}
+          loadingLabel="Activating..."
+          style={styles.approveButton}
+          textStyle={styles.approveButtonText}
+          onPress={() => void handleSaveAsNewAndApprove()}
+          accessibilityRole="button"
+          accessibilityLabel="Approve Search Plan"
+        />
+      </View>
     </ScrollView>
   );
 }
@@ -416,104 +717,164 @@ export default function SearchProfilesScreen() {
 function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
-    content: { padding: 16, gap: 14 },
-    screenTitle: { fontSize: 22, fontWeight: '700', color: colors.text },
-    screenSubtitle: { fontSize: 13, color: colors.mutedForeground },
-    moduleBar: {
-      flexDirection: 'row',
+    content: { padding: 16, gap: 14, paddingBottom: 40 },
+    backButton: {
+      alignSelf: 'flex-start',
+      paddingVertical: 7,
+      paddingHorizontal: 12,
+      borderRadius: 10,
       backgroundColor: colors.surface,
-      borderRadius: 8,
       borderWidth: 1,
       borderColor: colors.border,
-      overflow: 'hidden',
     },
-    moduleTab: { flex: 1, paddingVertical: 10, alignItems: 'center' },
+    backButtonText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+    screenTitle: { fontSize: 24, fontWeight: '800', color: colors.text, letterSpacing: -0.3 },
+    screenSubtitle: { fontSize: 13.5, color: colors.mutedForeground, lineHeight: 19 },
+    moduleBar: {
+      flexDirection: 'row',
+      backgroundColor: colors.muted,
+      borderRadius: 12,
+      padding: 4,
+      gap: 4,
+    },
+    moduleTab: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 9 },
     moduleTabActive: { backgroundColor: colors.primary },
-    moduleTabText: { fontSize: 14, fontWeight: '600', color: colors.text },
-    moduleTabTextActive: { color: '#ffffff' },
+    moduleTabText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+    moduleTabTextActive: { color: '#ffffff', fontWeight: '700' },
     statusCard: {
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 8,
-      padding: 12,
+      borderRadius: 14,
+      padding: 14,
       gap: 4,
     },
-    statusTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
-    statusDescription: { fontSize: 12, color: colors.mutedForeground },
+    statusTitle: { fontSize: 14.5, fontWeight: '800', color: colors.text },
+    statusDescription: { fontSize: 12.5, color: colors.mutedForeground },
     section: {
       backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 14,
+      gap: 10,
+      shadowColor: '#0F172A',
+      shadowOpacity: 0.04,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
+    },
+    sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    sectionTitle: { fontSize: 14, fontWeight: '800', color: colors.text },
+    newDraftBtn: {
+      backgroundColor: colors.primary + '16',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
       borderRadius: 8,
+    },
+    newDraftBtnText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+    emptyText: { fontSize: 13, color: colors.mutedForeground, fontStyle: 'italic' },
+    planCard: {
+      backgroundColor: colors.background,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: colors.border,
       padding: 12,
-      gap: 8,
+      gap: 10,
     },
-    sectionTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+    planCardActive: {
+      borderColor: colors.success,
+      backgroundColor: colors.success + '08',
+    },
+    planCardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    planCardTitle: { fontSize: 14, fontWeight: '800', color: colors.text },
+    planCardMeta: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
+    badgePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 },
+    badgeActive: { backgroundColor: '#dcfce7' },
+    badgeSaved: { backgroundColor: colors.muted },
+    badgeText: { fontSize: 10, fontWeight: '800' },
+    badgeActiveText: { color: '#15803d' },
+    badgeSavedText: { color: colors.textSecondary },
+    planCardActions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+    smallBtn: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8 },
+    smallBtnText: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
+    nameInput: {
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      color: colors.text,
+      fontSize: 13.5,
+      fontWeight: '600',
+    },
     briefInput: {
       backgroundColor: colors.background,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 6,
-      padding: 10,
+      borderRadius: 10,
+      padding: 12,
       color: colors.text,
-      fontSize: 13,
+      fontSize: 13.5,
       textAlignVertical: 'top',
     },
     generateButton: {
       backgroundColor: colors.muted,
-      paddingVertical: 10,
-      borderRadius: 6,
-      alignItems: 'center',
+      paddingVertical: 11,
+      borderRadius: 10,
     },
-    generateButtonText: { color: colors.text, fontWeight: '600', fontSize: 13 },
+    generateButtonText: { color: colors.text, fontWeight: '700', fontSize: 13 },
     chipsContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
     chip: {
       backgroundColor: colors.primary,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 14,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 99,
     },
-    chipText: { color: '#ffffff', fontSize: 12, fontWeight: '500' },
+    chipText: { color: '#ffffff', fontSize: 12, fontWeight: '600' },
     exclusionChip: { backgroundColor: '#fee2e2' },
-    exclusionChipText: { color: '#b91c1c', fontSize: 12, fontWeight: '500' },
+    exclusionChipText: { color: '#b91c1c', fontSize: 12, fontWeight: '600' },
     addRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
     chipInput: {
       flex: 1,
       backgroundColor: colors.background,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
       color: colors.text,
       fontSize: 13,
     },
     addChipBtn: {
       backgroundColor: colors.muted,
-      paddingHorizontal: 14,
+      paddingHorizontal: 16,
       justifyContent: 'center',
-      borderRadius: 6,
+      borderRadius: 10,
     },
-    addChipBtnText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+    addChipBtnText: { color: colors.text, fontSize: 12.5, fontWeight: '700' },
     sourceToggleRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingVertical: 6,
+      paddingVertical: 8,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
-    sourceName: { fontSize: 13, fontWeight: '600', color: colors.text },
+    sourceName: { fontSize: 13.5, fontWeight: '700', color: colors.text },
+    actionsFooter: { gap: 10, marginTop: 6, marginBottom: 24 },
+    updateButton: {
+      backgroundColor: colors.primary,
+      paddingVertical: 13,
+      borderRadius: 12,
+    },
+    updateButtonText: { color: '#ffffff', fontSize: 14, fontWeight: '700' },
     approveButton: {
       backgroundColor: '#16a34a',
       paddingVertical: 14,
-      borderRadius: 8,
-      alignItems: 'center',
-      marginTop: 8,
-      marginBottom: 24,
+      borderRadius: 12,
     },
-    approveButtonText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
+    approveButtonText: { color: '#ffffff', fontSize: 14.5, fontWeight: '800' },
   });
 }
-

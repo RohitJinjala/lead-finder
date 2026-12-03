@@ -1,18 +1,45 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
+import {
+  makeWebDedupeKey,
+  type SourceResult,
+  withRetry,
+  formatHtmlToReadableText,
+  isRecentDate,
+  sleep,
+} from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 import { enrichLeadContacts } from '../enrichment.js';
 
-const USER_AGENT = 'Mozilla/5.0 (compatible; LeadFinderPersonal/1.0; +https://github.com)';
+// Reddit API rules recommend a descriptive non-browser User-Agent to avoid 429/403 blocks
+const USER_AGENT = 'web:lead-finder:v1.0.0 (by /u/lead_finder_client)';
 const TIMEOUT_MS = 15_000;
 const BODY_MAX = 4000;
 
-interface RedditRSSItem {
+export interface RedditRSSItem {
   title: string;
   link: string;
   content: string;
   pubDate: string;
+}
+
+interface RedditJsonChild {
+  data?: {
+    title?: string;
+    permalink?: string;
+    url?: string;
+    selftext?: string;
+    selftext_html?: string | null;
+    created_utc?: number;
+    subreddit?: string;
+    link_flair_text?: string | null;
+  };
+}
+
+interface RedditJsonResponse {
+  data?: {
+    children?: RedditJsonChild[];
+  };
 }
 
 export function parseRedditRSS(xml: string): RedditRSSItem[] {
@@ -40,6 +67,34 @@ export function parseRedditRSS(xml: string): RedditRSSItem[] {
   return items;
 }
 
+export function parseRedditJson(json: RedditJsonResponse): RedditRSSItem[] | null {
+  if (!json || !json.data || !Array.isArray(json.data.children)) {
+    return null;
+  }
+
+  const items: RedditRSSItem[] = [];
+  for (const child of json.data.children) {
+    const d = child?.data;
+    if (!d?.title || !d?.permalink) continue;
+
+    const fullLink = d.permalink.startsWith('http')
+      ? d.permalink
+      : `https://www.reddit.com${d.permalink}`;
+    const rawBody = d.selftext_html || d.selftext || '';
+    const cleanedBody = formatHtmlToReadableText(rawBody).slice(0, BODY_MAX);
+    const pubDate = d.created_utc ? new Date(d.created_utc * 1000).toISOString() : '';
+
+    items.push({
+      title: decodeHtmlEntities(d.title),
+      link: fullLink,
+      content: cleanedBody,
+      pubDate,
+    });
+  }
+
+  return items;
+}
+
 function cleanText(text: string): string {
   return formatHtmlToReadableText(text);
 }
@@ -59,6 +114,49 @@ function decodeHtmlEntities(text: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
+async function fetchRedditJsonUrl(url: string): Promise<RedditRSSItem[] | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const json = (await response.json()) as RedditJsonResponse;
+    return parseRedditJson(json);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchRedditRssUrl(url: string): Promise<RedditRSSItem[]> {
+  const xml = await withRetry(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9',
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  }, { maxAttempts: 2, baseDelayMs: 2500 });
+
+  return parseRedditRSS(xml);
+}
+
 export async function fetchRedditRSS(
   supabase: SupabaseClient,
   subreddits: string[],
@@ -74,53 +172,84 @@ export async function fetchRedditRSS(
     error_message: null,
   };
 
-  // Batch subreddits into one multi-reddit request to minimize rate-limit hits (HTTP 429)
   const cleanSubs = subreddits.map((s) => s.replace(/^r\//i, '').trim()).filter(Boolean);
   const multiSub = cleanSubs.join('+');
   if (!multiSub) return result;
 
-  const candidateUrls = [
-    `https://www.reddit.com/r/${multiSub}/new.rss?limit=100`,
-    `https://old.reddit.com/r/${multiSub}/new.rss?limit=100`,
+  const collectedMap = new Map<string, RedditRSSItem>();
+  let lastError: Error | null = null;
+  let anySucceeded = false;
+
+  // 1. Try JSON feeds first (www -> old), falling back to RSS feeds if JSON unavailable
+  const jsonFeeds = [
+    `https://www.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
+    `https://old.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
   ];
 
-  try {
-    let xml: string | null = null;
-    let lastError: Error | null = null;
+  for (const url of jsonFeeds) {
+    try {
+      const items = await fetchRedditJsonUrl(url);
+      if (items !== null) {
+        anySucceeded = true;
+        for (const it of items) collectedMap.set(it.link, it);
+        break;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      await sleep(1000);
+    }
+  }
 
-    for (const url of candidateUrls) {
+  // 2. Also query small-business & freelance client intent search (best-effort)
+  if (anySucceeded) {
+    const bizQuery = encodeURIComponent(
+      '"need a website" OR "build a website" OR "website for my business" OR "need an app" OR "looking for a developer" OR "[hiring]"'
+    );
+    const searchSubs = Array.from(
+      new Set([...cleanSubs, 'smallbusiness', 'entrepreneur', 'freelance_forhire'])
+    ).join('+');
+    try {
+      await sleep(800);
+      const searchItems = await fetchRedditJsonUrl(
+        `https://www.reddit.com/r/${searchSubs}/search.json?q=${bizQuery}&restrict_sr=on&sort=new&t=week&limit=50&raw_json=1`
+      );
+      if (searchItems) {
+        for (const it of searchItems) collectedMap.set(it.link, it);
+      }
+    } catch {
+      // Non-fatal: primary subreddit listing already succeeded
+    }
+  }
+
+  // 3. Fallback to RSS feeds if JSON calls did not succeed
+  if (!anySucceeded) {
+    const rssUrls = [
+      `https://www.reddit.com/r/${multiSub}/new.rss?limit=100`,
+      `https://old.reddit.com/r/${multiSub}/new.rss?limit=100`,
+    ];
+    for (const url of rssUrls) {
       try {
-        xml = await withRetry(async () => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-          try {
-            const response = await fetch(url, {
-              headers: {
-                'User-Agent': USER_AGENT,
-                Accept: 'application/rss+xml, application/xml, text/xml;q=0.9',
-              },
-              signal: controller.signal,
-            });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return await response.text();
-          } finally {
-            clearTimeout(timer);
-          }
-        }, { maxAttempts: 2, baseDelayMs: 2500 });
-        if (xml) break;
+        const items = await fetchRedditRssUrl(url);
+        anySucceeded = true;
+        for (const it of items) collectedMap.set(it.link, it);
+        break;
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
       }
     }
+  }
 
-    if (!xml) {
-      throw lastError ?? new Error('Reddit RSS failed');
-    }
+  if (!anySucceeded && collectedMap.size === 0) {
+    result.errors++;
+    result.error_message = lastError?.message ?? 'Reddit failed';
+    console.error('[reddit] Error fetching:', result.error_message);
+    return result;
+  }
 
-    const items = parseRedditRSS(xml);
+  try {
+    const items = Array.from(collectedMap.values());
     result.fetched += items.length;
 
-    // Check dedupe keys in batch
     const dedupeKeys = items.map((item) => makeWebDedupeKey(item.link));
     const existing = await getExistingDedupeKeys(supabase, dedupeKeys);
 
@@ -181,9 +310,8 @@ export async function fetchRedditRSS(
   } catch (err) {
     result.errors++;
     result.error_message = err instanceof Error ? err.message : String(err);
-    console.error('[reddit] Error fetching RSS:', result.error_message);
+    console.error('[reddit] Error processing items:', result.error_message);
   }
 
   return result;
 }
-

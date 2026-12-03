@@ -1,6 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import type { Lead, LeadModule, LeadStatus } from '../types/lead';
+
+export const LEADS_PAGE_SIZE = 20;
 
 export interface LeadFilters {
   module?: LeadModule | 'both' | undefined;
@@ -20,19 +22,19 @@ export interface LeadFilters {
 export function useLeads(filters: LeadFilters = {}) {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const offsetRef = useRef(0);
+  const inFlightRef = useRef(false);
 
-  const fetchLeads = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
+  const buildQuery = useCallback(
+    (from: number, to: number) => {
       let query = supabase
         .from('leads')
         .select('*')
         .order('found_at', { ascending: false });
 
-      // Tab filter
       if (filters.tab === 'trash') {
         query = query.not('deleted_at', 'is', null);
       } else {
@@ -45,12 +47,10 @@ export function useLeads(filters: LeadFilters = {}) {
         query = query.eq('status', 'rejected');
       }
 
-      // Module filter
       if (filters.module && filters.module !== 'both') {
         query = query.eq('module', filters.module);
       }
 
-      // Score range
       if (filters.scoreMin !== undefined) {
         query = query.gte('score', filters.scoreMin);
       }
@@ -58,20 +58,16 @@ export function useLeads(filters: LeadFilters = {}) {
         query = query.lte('score', filters.scoreMax);
       }
 
-      // Country
       if (filters.country) {
         query = query.eq('country', filters.country);
       }
 
-      // Unscored only
       if (filters.unscored) {
         query = query.eq('scored', false);
       }
 
-      // Search (ID or text)
       if (filters.search) {
         const s = filters.search.trim();
-        // Check if it looks like an exact lead code (DD-MM-SRC-NNNN)
         if (/^\d{2}-\d{2}-(WEB|MAP)-\d{4}$/i.test(s)) {
           query = query.eq('lead_code', s.toUpperCase());
         } else {
@@ -79,7 +75,6 @@ export function useLeads(filters: LeadFilters = {}) {
         }
       }
 
-      // Date range
       if (filters.dateFrom) {
         query = query.gte('found_at', filters.dateFrom);
       }
@@ -87,30 +82,85 @@ export function useLeads(filters: LeadFilters = {}) {
         query = query.lte('found_at', filters.dateTo);
       }
 
-      const { data, error: dbError } = await query.limit(200);
+      if (typeof (query as unknown as { range?: unknown }).range === 'function') {
+        return (query as unknown as {
+          range: (start: number, end: number) => Promise<{ data: Lead[] | null; error: { message: string } | null }>;
+        }).range(from, to);
+      }
 
+      return query.limit(to - from + 1);
+    },
+    [
+      filters.module,
+      filters.tab,
+      filters.scoreMin,
+      filters.scoreMax,
+      filters.country,
+      filters.unscored,
+      filters.search,
+      filters.dateFrom,
+      filters.dateTo,
+    ]
+  );
+
+  const fetchLeads = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    inFlightRef.current = true;
+    offsetRef.current = 0;
+
+    try {
+      const { data, error: dbError } = await buildQuery(0, LEADS_PAGE_SIZE - 1);
       if (dbError) throw new Error(dbError.message);
-      setLeads((data ?? []) as Lead[]);
+
+      const rows = (data ?? []) as Lead[];
+      setLeads(rows);
+      offsetRef.current = rows.length;
+      setHasMore(rows.length === LEADS_PAGE_SIZE);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load leads');
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
-  }, [
-    filters.module,
-    filters.tab,
-    filters.scoreMin,
-    filters.scoreMax,
-    filters.country,
-    filters.unscored,
-    filters.search,
-    filters.dateFrom,
-    filters.dateTo,
-  ]);
+  }, [buildQuery]);
+
+  const loadMore = useCallback(async () => {
+    if (inFlightRef.current || loadingMore || !hasMore) return;
+    inFlightRef.current = true;
+    setLoadingMore(true);
+
+    try {
+      const from = offsetRef.current;
+      const to = from + LEADS_PAGE_SIZE - 1;
+      const { data, error: dbError } = await buildQuery(from, to);
+      if (dbError) throw new Error(dbError.message);
+
+      const nextRows = (data ?? []) as Lead[];
+      setLeads((prev) => {
+        const seen = new Set(prev.map((l) => l.id));
+        const merged = [...prev];
+        for (const row of nextRows) {
+          if (!seen.has(row.id)) {
+            seen.add(row.id);
+            merged.push(row);
+          }
+        }
+        return merged;
+      });
+      offsetRef.current = from + nextRows.length;
+      setHasMore(nextRows.length === LEADS_PAGE_SIZE);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more leads');
+    } finally {
+      inFlightRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [buildQuery, hasMore, loadingMore]);
 
   useEffect(() => {
     void fetchLeads();
   }, [fetchLeads]);
 
-  return { leads, loading, error, refetch: fetchLeads };
+  return { leads, loading, loadingMore, hasMore, error, refetch: fetchLeads, loadMore };
 }

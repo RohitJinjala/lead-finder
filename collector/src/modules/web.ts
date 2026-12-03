@@ -46,30 +46,41 @@ export async function runWebModule(
     keywords?: string[];
     exclusions?: string[];
     subreddits?: string[];
+    sources?: Record<string, boolean>;
+    freelance_only?: boolean;
   } | null;
 
-  const sources = [
-    () => fetchRedditRSS(supabase, planData?.subreddits ?? ['forhire', 'hiring', 'freelance'], {
-      keywords: planData?.keywords ?? [],
-      exclusions: planData?.exclusions ?? [],
-    }),
-    () => fetchHackerNews(supabase, {
-      keywords: planData?.keywords ?? [],
-      exclusions: planData?.exclusions ?? [],
-    }),
-    () => fetchRemoteOK(supabase, {
-      keywords: planData?.keywords ?? [],
-      exclusions: planData?.exclusions ?? [],
-    }),
-    () => fetchWeWorkRemotely(supabase, {
-      keywords: planData?.keywords ?? [],
-      exclusions: planData?.exclusions ?? [],
-    }),
-    () => fetchRemotive(supabase, {
-      keywords: planData?.keywords ?? [],
-      exclusions: planData?.exclusions ?? [],
-    }),
-  ];
+  const filterPlan = {
+    keywords: planData?.keywords ?? [],
+    exclusions: planData?.exclusions ?? [],
+    freelanceOnly: planData?.freelance_only ?? true,
+  };
+
+  const enabledSources = planData?.sources ?? {};
+  const isSourceEnabled = (key: string) => enabledSources[key] !== false;
+
+  const sources: Array<() => Promise<SourceResult>> = [];
+  if (isSourceEnabled('reddit')) {
+    sources.push(() =>
+      fetchRedditRSS(
+        supabase,
+        planData?.subreddits ?? ['forhire', 'freelance_forhire', 'hireaprogrammer', 'smallbusiness', 'entrepreneur'],
+        filterPlan
+      )
+    );
+  }
+  if (isSourceEnabled('hackernews')) {
+    sources.push(() => fetchHackerNews(supabase, filterPlan));
+  }
+  if (isSourceEnabled('remoteok')) {
+    sources.push(() => fetchRemoteOK(supabase, filterPlan));
+  }
+  if (isSourceEnabled('weworkremotely')) {
+    sources.push(() => fetchWeWorkRemotely(supabase, filterPlan));
+  }
+  if (isSourceEnabled('remotive')) {
+    sources.push(() => fetchRemotive(supabase, filterPlan));
+  }
 
   for (const fetchFn of sources) {
     try {
@@ -85,4 +96,3 @@ export async function runWebModule(
 
   return result;
 }
-

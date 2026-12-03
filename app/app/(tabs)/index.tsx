@@ -1,6 +1,7 @@
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { useState } from 'react';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { useLeads, type LeadFilters } from '../../src/hooks/useLeads';
 import { LeadCard } from '../../src/components/LeadCard';
 import { LeadDetailModal } from '../../src/components/LeadDetailModal';
@@ -12,14 +13,14 @@ type ModuleFilter = LeadModule | 'both';
 
 export default function LeadsScreen() {
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<Tab>('all');
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('both');
   const [search, setSearch] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
-  const [undoToast, setUndoToast] = useState<string | null>(null);
-  const [undoAction, setUndoAction] = useState<(() => Promise<void>) | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const filters: LeadFilters = {
     tab: activeTab,
@@ -27,7 +28,7 @@ export default function LeadsScreen() {
     search: search.trim() || undefined,
   };
 
-  const { leads, loading, error, refetch } = useLeads(filters);
+  const { leads, loading, loadingMore, hasMore, error, refetch, loadMore } = useLeads(filters);
 
   const styles = getStyles(colors);
 
@@ -70,12 +71,15 @@ export default function LeadsScreen() {
   }
 
   function showToastWithUndo(msg: string, undoFn: () => Promise<void>) {
-    setUndoToast(msg);
-    setUndoAction(() => undoFn);
-    setTimeout(() => {
-      setUndoToast(null);
-      setUndoAction(null);
-    }, 5000);
+    showToast({
+      message: msg,
+      type: 'success',
+      durationMs: 5000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        void undoFn();
+      },
+    });
   }
 
   function handleBulkReject() {
@@ -95,24 +99,29 @@ export default function LeadsScreen() {
           text: 'Reject',
           style: 'destructive',
           onPress: async () => {
-            const previousStatuses = new Map(targetLeads.map((l) => [l.id, l.status]));
-            const targetIdsArray = Array.from(selectedIds);
+            setBulkBusy(true);
+            try {
+              const previousStatuses = new Map(targetLeads.map((l) => [l.id, l.status]));
+              const targetIdsArray = Array.from(selectedIds);
 
-            await supabase
-              .from('leads')
-              .update({ status: 'rejected' })
-              .in('id', targetIdsArray);
+              await supabase
+                .from('leads')
+                .update({ status: 'rejected' })
+                .in('id', targetIdsArray);
 
-            setSelectedIds(new Set());
-            setSelectMode(false);
-            refetch();
+              setSelectedIds(new Set());
+              setSelectMode(false);
+              void refetch();
 
-            showToastWithUndo(`Rejected ${targetLeads.length} leads`, async () => {
-              for (const [id, prevStatus] of previousStatuses.entries()) {
-                await supabase.from('leads').update({ status: prevStatus }).eq('id', id);
-              }
-              refetch();
-            });
+              showToastWithUndo(`Rejected ${targetLeads.length} leads`, async () => {
+                for (const [id, prevStatus] of previousStatuses.entries()) {
+                  await supabase.from('leads').update({ status: prevStatus }).eq('id', id);
+                }
+                void refetch();
+              });
+            } finally {
+              setBulkBusy(false);
+            }
           },
         },
       ]
@@ -135,24 +144,29 @@ export default function LeadsScreen() {
         {
           text: 'Accept',
           onPress: async () => {
-            const previousStatuses = new Map(targetLeads.map((l) => [l.id, l.status]));
-            const targetIdsArray = Array.from(selectedIds);
+            setBulkBusy(true);
+            try {
+              const previousStatuses = new Map(targetLeads.map((l) => [l.id, l.status]));
+              const targetIdsArray = Array.from(selectedIds);
 
-            await supabase
-              .from('leads')
-              .update({ status: 'acceptable' })
-              .in('id', targetIdsArray);
+              await supabase
+                .from('leads')
+                .update({ status: 'acceptable' })
+                .in('id', targetIdsArray);
 
-            setSelectedIds(new Set());
-            setSelectMode(false);
-            refetch();
+              setSelectedIds(new Set());
+              setSelectMode(false);
+              void refetch();
 
-            showToastWithUndo(`Accepted ${targetLeads.length} leads`, async () => {
-              for (const [id, prevStatus] of previousStatuses.entries()) {
-                await supabase.from('leads').update({ status: prevStatus }).eq('id', id);
-              }
-              refetch();
-            });
+              showToastWithUndo(`Accepted ${targetLeads.length} leads`, async () => {
+                for (const [id, prevStatus] of previousStatuses.entries()) {
+                  await supabase.from('leads').update({ status: prevStatus }).eq('id', id);
+                }
+                void refetch();
+              });
+            } finally {
+              setBulkBusy(false);
+            }
           },
         },
       ]
@@ -176,25 +190,30 @@ export default function LeadsScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const targetIdsArray = Array.from(selectedIds);
-            const { error: delError } = await supabase
-              .from('leads')
-              .update({ deleted_at: new Date().toISOString() })
-              .in('id', targetIdsArray);
+            setBulkBusy(true);
+            try {
+              const targetIdsArray = Array.from(selectedIds);
+              const { error: delError } = await supabase
+                .from('leads')
+                .update({ deleted_at: new Date().toISOString() })
+                .in('id', targetIdsArray);
 
-            if (delError) {
-              Alert.alert('Delete Failed', delError.message);
-              return;
+              if (delError) {
+                showToast({ message: `Delete failed: ${delError.message}`, type: 'error' });
+                return;
+              }
+
+              setSelectedIds(new Set());
+              setSelectMode(false);
+              void refetch();
+
+              showToastWithUndo(`Moved ${targetLeads.length} leads to Trash`, async () => {
+                await supabase.from('leads').update({ deleted_at: null }).in('id', targetIdsArray);
+                void refetch();
+              });
+            } finally {
+              setBulkBusy(false);
             }
-
-            setSelectedIds(new Set());
-            setSelectMode(false);
-            refetch();
-
-            showToastWithUndo(`Moved ${targetLeads.length} leads to Trash`, async () => {
-              await supabase.from('leads').update({ deleted_at: null }).in('id', targetIdsArray);
-              refetch();
-            });
           },
         },
       ]
@@ -203,27 +222,6 @@ export default function LeadsScreen() {
 
   return (
     <View style={styles.container} accessibilityLabel="Leads screen">
-      {/* Undo Toast */}
-      {undoToast && (
-        <View style={styles.undoToast} accessibilityLiveRegion="polite">
-          <Text style={styles.undoToastText}>{undoToast}</Text>
-          {undoAction && (
-            <TouchableOpacity
-              onPress={() => {
-                const action = undoAction;
-                setUndoToast(null);
-                setUndoAction(null);
-                void action();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Undo bulk action"
-            >
-              <Text style={styles.undoButtonText}>Undo</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
-
       {/* Module switcher & Select Mode toggle */}
       <View style={styles.moduleBar} accessibilityRole="tablist" accessibilityLabel="Module filter">
         <View style={styles.moduleChipsRow}>
@@ -272,31 +270,31 @@ export default function LeadsScreen() {
               </TouchableOpacity>
             )}
             <TouchableOpacity
-              style={[styles.bulkActionButton, { backgroundColor: colors.success }, selectedIds.size === 0 && styles.btnDisabled]}
+              style={[styles.bulkActionButton, { backgroundColor: colors.success }, (selectedIds.size === 0 || bulkBusy) && styles.btnDisabled]}
               onPress={handleBulkAccept}
-              disabled={selectedIds.size === 0}
+              disabled={selectedIds.size === 0 || bulkBusy}
               accessibilityRole="button"
               accessibilityLabel="Accept selected leads"
             >
-              <Text style={styles.bulkActionText}>Accept ({selectedIds.size})</Text>
+              <Text style={styles.bulkActionText}>{bulkBusy ? '...' : `Accept (${selectedIds.size})`}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.bulkActionButton, { backgroundColor: colors.error }, selectedIds.size === 0 && styles.btnDisabled]}
+              style={[styles.bulkActionButton, { backgroundColor: colors.error }, (selectedIds.size === 0 || bulkBusy) && styles.btnDisabled]}
               onPress={handleBulkReject}
-              disabled={selectedIds.size === 0}
+              disabled={selectedIds.size === 0 || bulkBusy}
               accessibilityRole="button"
               accessibilityLabel="Reject selected leads"
             >
-              <Text style={styles.bulkActionText}>Reject ({selectedIds.size})</Text>
+              <Text style={styles.bulkActionText}>{bulkBusy ? '...' : `Reject (${selectedIds.size})`}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.bulkActionButton, { backgroundColor: '#991b1b' }, selectedIds.size === 0 && styles.btnDisabled]}
+              style={[styles.bulkActionButton, { backgroundColor: '#991b1b' }, (selectedIds.size === 0 || bulkBusy) && styles.btnDisabled]}
               onPress={handleBulkDelete}
-              disabled={selectedIds.size === 0}
+              disabled={selectedIds.size === 0 || bulkBusy}
               accessibilityRole="button"
               accessibilityLabel="Delete selected leads"
             >
-              <Text style={styles.bulkActionText}>Delete ({selectedIds.size})</Text>
+              <Text style={styles.bulkActionText}>{bulkBusy ? '...' : `Delete (${selectedIds.size})`}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -340,8 +338,9 @@ export default function LeadsScreen() {
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
         </View>
-      ) : loading ? (
+      ) : loading && leads.length === 0 ? (
         <View style={styles.centerContent} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="large" color={colors.primary} style={{ marginBottom: 10 }} />
           <Text style={styles.mutedText} accessibilityLabel="Loading leads">Loading...</Text>
         </View>
       ) : leads.length === 0 ? (
@@ -364,6 +363,26 @@ export default function LeadsScreen() {
               onOpenDetail={(l) => setActiveLead(l)}
             />
           )}
+          refreshing={loading && leads.length > 0}
+          onRefresh={() => void refetch()}
+          onEndReached={() => {
+            if (hasMore && !loadingMore && !loading) {
+              void loadMore();
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={styles.paginationFooter}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={styles.paginationText}>Loading next 20 leads...</Text>
+              </View>
+            ) : !hasMore && leads.length > 0 ? (
+              <View style={styles.paginationFooter}>
+                <Text style={styles.paginationText}>Showing all {leads.length} leads</Text>
+              </View>
+            ) : undefined
+          }
           contentContainerStyle={styles.list}
           accessibilityLabel="Leads list"
         />
@@ -563,6 +582,18 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     list: {
       padding: 12,
       paddingBottom: 28,
+    },
+    paginationFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 16,
+    },
+    paginationText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.mutedForeground,
     },
     centerContent: {
       flex: 1,

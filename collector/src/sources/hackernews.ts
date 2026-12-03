@@ -66,7 +66,7 @@ export async function fetchHackerNews(
   };
 
   try {
-    const queries = ['who is hiring', 'seeking freelancer', 'freelancer'];
+    const queries = ['seeking freelancer', 'freelance developer', 'need a website', 'looking for developer'];
     const allHits: HNHit[] = [];
 
     for (const query of queries) {

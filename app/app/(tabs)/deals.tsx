@@ -9,7 +9,9 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
+import { ActionButton } from '../../src/components/ActionButton';
 
 interface Deal {
   id: string;
@@ -30,23 +32,15 @@ interface Deal {
 
 export default function DealsScreen() {
   const { colors } = useTheme();
+  const { showToast: triggerGlobalToast } = useToast();
   const [tab, setTab] = useState<'live' | 'completed'>('live');
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(false);
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
-  const [undoToast, setUndoToast] = useState<string | null>(null);
-  const [undoAction, setUndoAction] = useState<(() => Promise<void>) | null>(null);
-  const [undoTimer, setUndoTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     fetchDeals();
   }, [tab]);
-
-  useEffect(() => {
-    return () => {
-      if (undoTimer) clearTimeout(undoTimer);
-    };
-  }, [undoTimer]);
 
   async function fetchDeals() {
     setLoading(true);
@@ -67,14 +61,13 @@ export default function DealsScreen() {
   }
 
   function showToast(msg: string, onUndo?: () => Promise<void>) {
-    if (undoTimer) clearTimeout(undoTimer);
-    setUndoToast(msg);
-    setUndoAction(onUndo ? () => onUndo : null);
-    const t = setTimeout(() => {
-      setUndoToast(null);
-      setUndoAction(null);
-    }, 5000);
-    setUndoTimer(t);
+    triggerGlobalToast({
+      message: msg,
+      type: 'success',
+      durationMs: 5000,
+      actionLabel: onUndo ? 'Undo' : undefined,
+      onAction: onUndo ? () => void onUndo() : undefined,
+    });
   }
 
   function handleMarkComplete(deal: Deal) {
@@ -205,28 +198,6 @@ export default function DealsScreen() {
 
   return (
     <View style={styles.container} accessibilityLabel="Deals Screen">
-      {/* Toast with optional Undo */}
-      {undoToast && (
-        <View style={styles.undoToast} accessibilityLiveRegion="polite">
-          <Text style={styles.undoToastText}>{undoToast}</Text>
-          {undoAction && (
-            <TouchableOpacity
-              onPress={() => {
-                if (undoTimer) clearTimeout(undoTimer);
-                setUndoToast(null);
-                const fn = undoAction;
-                setUndoAction(null);
-                void fn();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Undo delete deal"
-            >
-              <Text style={styles.undoBtnText}>Undo</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
-
       {/* Segmented Tabs */}
       <View style={styles.tabBarWrap}>
         <View style={styles.tabBar} accessibilityRole="tablist" accessibilityLabel="Deals state tabs">
@@ -349,24 +320,25 @@ export default function DealsScreen() {
 
                 <View style={styles.footerActions}>
                   {item.state === 'live' && (
-                    <TouchableOpacity
+                    <ActionButton
+                      label="✓ Complete Deal"
                       style={styles.completeBtn}
+                      textStyle={styles.completeBtnText}
                       onPress={() => handleMarkComplete(item)}
                       accessibilityRole="button"
                       accessibilityLabel={`Mark deal ${item.deal_code} complete`}
-                    >
-                      <Text style={styles.completeBtnText}>✓ Complete Deal</Text>
-                    </TouchableOpacity>
+                    />
                   )}
 
-                  <TouchableOpacity
+                  <ActionButton
+                    label="🗑 Delete"
                     style={styles.deleteBtn}
+                    textStyle={styles.deleteBtnText}
+                    spinnerColor={colors.error}
                     onPress={() => handleDeleteDeal(item)}
                     accessibilityRole="button"
                     accessibilityLabel={`Delete deal ${item.deal_code}`}
-                  >
-                    <Text style={styles.deleteBtnText}>🗑 Delete</Text>
-                  </TouchableOpacity>
+                  />
                 </View>
               </View>
             </View>

@@ -14,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { toKolkataDateStr } from '@lead-finder/shared';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
 import type { Lead } from '../../src/types/lead';
 import { navigateBackSafely } from '../../src/utils/navigation';
@@ -241,13 +242,15 @@ export function dealsToCsv(deals: DealRow[]): string {
 
 export default function DataScreen() {
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const router = useRouter();
   const [exportPreset, setExportPreset] = useState<ExportDatePreset>('all');
   const [customStart, setCustomStart] = useState(() => toKolkataDateStr(new Date()));
   const [customEnd, setCustomEnd] = useState(() => toKolkataDateStr(new Date()));
-  const [exporting, setExporting] = useState(false);
+  const [exportingType, setExportingType] = useState<'leads' | 'deals' | null>(null);
   const [cleaning, setCleaning] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const exporting = exportingType !== null;
 
   const styles = getStyles(colors);
 
@@ -263,12 +266,11 @@ export default function DataScreen() {
   async function handleExportLeads() {
     const bounds = getExportDateRange(exportPreset, customStart, customEnd);
     if (bounds.error) {
-      Alert.alert('Invalid Date Range', bounds.error);
+      showToast({ message: bounds.error, type: 'error' });
       return;
     }
 
-    setExporting(true);
-    setStatusMessage(`Fetching leads (${bounds.label})...`);
+    setExportingType('leads');
     try {
       const baseQuery = supabase.from('leads').select('*');
       const filteredQuery =
@@ -301,21 +303,20 @@ export default function DataScreen() {
       await deliverCsv(csv, filename, `Exported ${leads.length} leads (${bounds.label}).`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Export failed';
-      Alert.alert('Error', msg);
+      showToast({ message: msg, type: 'error' });
     } finally {
-      setExporting(false);
+      setExportingType(null);
     }
   }
 
   async function handleExportDeals() {
     const bounds = getExportDateRange(exportPreset, customStart, customEnd);
     if (bounds.error) {
-      Alert.alert('Invalid Date Range', bounds.error);
+      showToast({ message: bounds.error, type: 'error' });
       return;
     }
 
-    setExporting(true);
-    setStatusMessage(`Fetching deals (${bounds.label})...`);
+    setExportingType('deals');
     try {
       const baseQuery = supabase.from('deals').select('*');
       const filteredQuery =
@@ -348,9 +349,9 @@ export default function DataScreen() {
       await deliverCsv(csv, filename, `Exported ${deals.length} deals (${bounds.label}).`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Export failed';
-      Alert.alert('Error', msg);
+      showToast({ message: msg, type: 'error' });
     } finally {
-      setExporting(false);
+      setExportingType(null);
     }
   }
 
@@ -365,14 +366,13 @@ export default function DataScreen() {
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
-      setStatusMessage(successMsg);
-      Alert.alert('Download Started', successMsg);
+      showToast({ message: successMsg, type: 'success' });
     } else {
       await Share.share({
         title: filename,
         message: csv,
       });
-      setStatusMessage(successMsg);
+      showToast({ message: successMsg, type: 'success' });
     }
   }
 
@@ -396,10 +396,10 @@ export default function DataScreen() {
                 .lte('deleted_at', thirtyDaysAgo);
 
               if (error) throw error;
-              Alert.alert('Success', 'Trash older than 30 days has been purged.');
+              showToast({ message: 'Trash older than 30 days purged', type: 'success' });
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : 'Failed to purge trash';
-              Alert.alert('Error', msg);
+              showToast({ message: msg, type: 'error' });
             } finally {
               setCleaning(false);
             }
@@ -429,10 +429,10 @@ export default function DataScreen() {
                 .lte('found_at', thirtyDaysAgo);
 
               if (error) throw error;
-              Alert.alert('Success', 'Rejected leads older than 30 days have been archived.');
+              showToast({ message: 'Rejected leads older than 30 days archived', type: 'success' });
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : 'Failed to archive leads';
-              Alert.alert('Error', msg);
+              showToast({ message: msg, type: 'error' });
             } finally {
               setCleaning(false);
             }
@@ -549,17 +549,15 @@ export default function DataScreen() {
             accessibilityRole="button"
             accessibilityLabel="Export all deals to CSV"
           >
-            <Text style={styles.secondaryButtonText}>
-              📊 Export Deals ({exportPreset === 'all' ? 'All' : activeRange.label.split(' ')[0]})
-            </Text>
+            {exportingType === 'deals' ? (
+              <ActivityIndicator color={colors.text} size="small" />
+            ) : (
+              <Text style={styles.secondaryButtonText}>
+                📊 Export Deals ({exportPreset === 'all' ? 'All' : activeRange.label.split(' ')[0]})
+              </Text>
+            )}
           </TouchableOpacity>
         </View>
-
-        {statusMessage && (
-          <Text style={styles.statusText} accessibilityLiveRegion="polite">
-            {statusMessage}
-          </Text>
-        )}
       </View>
 
       {/* Retention Policy Section */}

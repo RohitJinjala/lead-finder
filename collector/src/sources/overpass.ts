@@ -114,13 +114,60 @@ export async function fetchOverpass(
   };
 
   try {
-    const { data: presets } = await supabase
-      .from('search_presets')
-      .select('id, countries, states, cities, niches')
-      .order('last_searched_at', { ascending: true, nullsFirst: true })
-      .limit(1);
+    let preset: {
+      id: string;
+      countries: unknown;
+      states: unknown;
+      cities: unknown;
+      niches: unknown;
+    } | null = null;
 
-    const preset = presets?.[0];
+    // 1. Prefer explicitly chosen active_preset_id from the approved Maps search plan
+    if (_approvedPlanId) {
+      try {
+        const planTable = supabase.from('search_plans') as unknown as {
+          select?: (cols: string) => {
+            eq: (col: string, val: string) => {
+              maybeSingle: () => Promise<{ data?: { plan?: { active_preset_id?: string | null } } | null }>;
+            };
+          };
+        };
+        if (typeof planTable?.select === 'function') {
+          const { data: planRow } = await planTable
+            .select('plan')
+            .eq('id', _approvedPlanId)
+            .maybeSingle();
+          const chosenPresetId = planRow?.plan?.active_preset_id;
+          if (chosenPresetId) {
+            const presetTable = supabase.from('search_presets') as unknown as {
+              select?: (cols: string) => {
+                eq?: (col: string, val: string) => {
+                  maybeSingle: () => Promise<{ data?: typeof preset }>;
+                };
+              };
+            };
+            const q = presetTable?.select?.('id, countries, states, cities, niches');
+            if (q && typeof q.eq === 'function') {
+              const { data: chosen } = await q.eq('id', chosenPresetId).maybeSingle();
+              if (chosen) preset = chosen;
+            }
+          }
+        }
+      } catch {
+        // Fallback to rotation order
+      }
+    }
+
+    // 2. Fallback: pick least-recently-searched preset
+    if (!preset) {
+      const { data: presets } = await supabase
+        .from('search_presets')
+        .select('id, countries, states, cities, niches')
+        .order('last_searched_at', { ascending: true, nullsFirst: true })
+        .limit(1);
+      preset = presets?.[0] ?? null;
+    }
+
     if (!preset) {
       result.error_message = 'No search presets configured';
       return result;
@@ -262,7 +309,7 @@ out center tags 200;
         osm_id: String(el.id),
         lat: lat ?? null,
         lon: lon ?? null,
-        country: preset.countries?.[0] ?? null,
+        country: countries[0] ?? null,
       });
 
       if (error) {
