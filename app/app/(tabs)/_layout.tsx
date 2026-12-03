@@ -11,8 +11,28 @@ export default function TabLayout() {
         headerStatusBarHeight: 0,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.mutedForeground,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
-        headerStyle: { backgroundColor: colors.surface },
+        tabBarStyle: {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+          borderTopWidth: 1,
+          height: 60,
+          paddingTop: 6,
+          paddingBottom: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '700',
+        },
+        headerStyle: {
+          backgroundColor: colors.surface,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        },
+        headerTitleStyle: {
+          fontWeight: '800',
+          fontSize: 18,
+          color: colors.text,
+        },
         headerTintColor: colors.text,
         headerShadowVisible: false,
       }}
@@ -22,8 +42,13 @@ export default function TabLayout() {
         options={{
           title: 'Leads',
           tabBarAccessibilityLabel: 'Leads tab',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="list" size={size} color={String(color)} accessibilityLabel="Leads" />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'list' : 'list-outline'}
+              size={size}
+              color={String(color)}
+              accessibilityLabel="Leads"
+            />
           ),
         }}
       />
@@ -32,8 +57,13 @@ export default function TabLayout() {
         options={{
           title: 'Calendar',
           tabBarAccessibilityLabel: 'Calendar tab',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="calendar" size={size} color={String(color)} accessibilityLabel="Calendar" />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'calendar' : 'calendar-outline'}
+              size={size}
+              color={String(color)}
+              accessibilityLabel="Calendar"
+            />
           ),
         }}
       />
@@ -42,8 +72,13 @@ export default function TabLayout() {
         options={{
           title: 'Deals',
           tabBarAccessibilityLabel: 'Deals tab',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="briefcase" size={size} color={String(color)} accessibilityLabel="Deals" />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'briefcase' : 'briefcase-outline'}
+              size={size}
+              color={String(color)}
+              accessibilityLabel="Deals"
+            />
           ),
         }}
       />
@@ -52,8 +87,13 @@ export default function TabLayout() {
         options={{
           title: 'Analytics',
           tabBarAccessibilityLabel: 'Analytics tab',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="bar-chart" size={size} color={String(color)} accessibilityLabel="Analytics" />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'bar-chart' : 'bar-chart-outline'}
+              size={size}
+              color={String(color)}
+              accessibilityLabel="Analytics"
+            />
           ),
         }}
       />
@@ -62,8 +102,13 @@ export default function TabLayout() {
         options={{
           title: 'Settings',
           tabBarAccessibilityLabel: 'Settings tab',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="settings" size={size} color={String(color)} accessibilityLabel="Settings" />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'settings' : 'settings-outline'}
+              size={size}
+              color={String(color)}
+              accessibilityLabel="Settings"
+            />
           ),
         }}
       />

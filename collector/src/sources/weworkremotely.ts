@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
+import { enrichLeadContacts } from '../enrichment.js';
 
 const USER_AGENT = 'LeadFinder/1.0 (personal tool; contact via GitHub)';
 const TIMEOUT_MS = 15_000;
@@ -110,6 +111,11 @@ export async function fetchWeWorkRemotely(
           continue;
         }
 
+        const enriched = await enrichLeadContacts({
+          title: item.title,
+          body: item.description,
+        });
+
         const { error } = await supabase.from('leads').insert({
           module: 'web',
           source: 'weworkremotely',
@@ -118,6 +124,9 @@ export async function fetchWeWorkRemotely(
           title: item.title.slice(0, 500),
           body: item.description,
           posted_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
+          phone: enriched.phone,
+          whatsapp_url: enriched.whatsappUrl,
+          social_links: enriched.socialLinks,
           status: 'new',
           scored: false,
         });

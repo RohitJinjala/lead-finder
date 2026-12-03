@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskSecret, scrubSecrets, escapeTelegramMarkdown, escapeHtml, makeWebDedupeKey, makeMapsDedupeKey, formatHtmlToReadableText, isRecentDate } from '../utils.js';
+import { maskSecret, scrubSecrets, escapeTelegramMarkdown, escapeHtml, makeWebDedupeKey, makeMapsDedupeKey, formatHtmlToReadableText, isRecentDate, extractContactsAndSocials, mergeSocialLinks } from '../utils.js';
 
 describe('maskSecret', () => {
   it('shows first 4 and last 2 chars', () => {
@@ -78,6 +78,48 @@ describe('isRecentDate', () => {
     expect(isRecentDate(threeDaysAgo, 14, now)).toBe(true);
     expect(isRecentDate(thirtyDaysAgo, 14, now)).toBe(false);
     expect(isRecentDate(null, 14, now)).toBe(true);
+  });
+});
+
+describe('extractContactsAndSocials', () => {
+  it('extracts email, phone, whatsapp, website, and social profile links from HTML/text', () => {
+    const html = `
+      <p>Hiring React dev! Contact <a href="mailto:founder@acmesaas.io">founder@acmesaas.io</a> or call (512) 555-0192.</p>
+      <p>Site: https://acmesaas.io | https://www.linkedin.com/company/acmesaas | https://x.com/acmesaas | https://github.com/acmesaas</p>
+      <p>Telegram: https://t.me/acmesaas_team</p>
+    `;
+
+    const res = extractContactsAndSocials(html);
+    expect(res.email).toBe('founder@acmesaas.io');
+    expect(res.phone).toBe('(512) 555-0192');
+    expect(res.whatsappUrl).toBe('https://wa.me/5125550192');
+    expect(res.socialLinks.email).toBe('founder@acmesaas.io');
+    expect(res.socialLinks.website).toBe('https://acmesaas.io');
+    expect(res.socialLinks.linkedin).toBe('https://www.linkedin.com/company/acmesaas');
+    expect(res.socialLinks.twitter).toBe('https://x.com/acmesaas');
+    expect(res.socialLinks.github).toBe('https://github.com/acmesaas');
+    expect(res.socialLinks.telegram).toBe('https://t.me/acmesaas_team');
+    expect(res.externalUrls).toEqual(['https://acmesaas.io']);
+  });
+
+  it('ignores noisy noreply/sentry emails and numeric IDs', () => {
+    const text = 'noreply@example.com or 1234567890123 and https://www.reddit.com/r/forhire/comments/123';
+    const res = extractContactsAndSocials(text);
+    expect(res.email).toBeNull();
+    expect(res.phone).toBeNull();
+    expect(res.externalUrls).toEqual([]);
+  });
+
+  it('mergeSocialLinks keeps non-empty keys without overwriting earlier entries', () => {
+    const merged = mergeSocialLinks(
+      { linkedin: 'https://linkedin.com/company/a', email: '' },
+      { linkedin: 'https://linkedin.com/company/b', email: 'hi@a.com', twitter: 'https://x.com/a' }
+    );
+    expect(merged).toEqual({
+      linkedin: 'https://linkedin.com/company/a',
+      email: 'hi@a.com',
+      twitter: 'https://x.com/a',
+    });
   });
 });
 

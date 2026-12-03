@@ -189,3 +189,264 @@ export async function withRetry<T>(
   }
   throw lastError;
 }
+
+export interface ExtractedContactsAndSocials {
+  email: string | null;
+  phone: string | null;
+  whatsappUrl: string | null;
+  socialLinks: Record<string, string>;
+  externalUrls: string[];
+}
+
+const EMAIL_IGNORE_PATTERNS = [
+  /^noreply@/i,
+  /^no-reply@/i,
+  /^donotreply@/i,
+  /@example\.(com|org|net)$/i,
+  /@sentry\.io$/i,
+  /@wixpress\.com$/i,
+  /\.(png|jpg|jpeg|gif|svg|webp|css|js)$/i,
+];
+
+const EXTERNAL_SITE_BLOCKLIST = new Set([
+  'reddit.com',
+  'www.reddit.com',
+  'old.reddit.com',
+  'redd.it',
+  'news.ycombinator.com',
+  'remoteok.com',
+  'weworkremotely.com',
+  'remotive.com',
+  'linkedin.com',
+  'www.linkedin.com',
+  'upwork.com',
+  'www.upwork.com',
+  'fiverr.com',
+  'www.fiverr.com',
+  'twitter.com',
+  'www.twitter.com',
+  'x.com',
+  'www.x.com',
+  'facebook.com',
+  'www.facebook.com',
+  'fb.com',
+  'instagram.com',
+  'www.instagram.com',
+  'github.com',
+  'www.github.com',
+  'youtube.com',
+  'www.youtube.com',
+  'youtu.be',
+  't.me',
+  'telegram.me',
+  'discord.gg',
+  'discord.com',
+  'wa.me',
+  'api.whatsapp.com',
+  'google.com',
+  'www.google.com',
+  'maps.google.com',
+  'goo.gl',
+  'maps.app.goo.gl',
+  'w3.org',
+  'www.w3.org',
+  'schema.org',
+  'fonts.googleapis.com',
+  'cdnjs.cloudflare.com',
+  'cdn.jsdelivr.net',
+  'unpkg.com',
+  'i.redd.it',
+  'preview.redd.it',
+]);
+
+function cleanMatchedUrl(raw: string): string {
+  return raw.replace(/[),.;:!?'"<>\]}]+$/g, '').trim();
+}
+
+function classifySocialUrl(urlStr: string, socialLinks: Record<string, string>): 'social' | 'external' | 'ignored' {
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname.toLowerCase();
+
+    if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+      if ((path.startsWith('/in/') || path.startsWith('/company/')) && !socialLinks['linkedin']) {
+        socialLinks['linkedin'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'x.com' || host === 'twitter.com') {
+      if (
+        path.length > 1 &&
+        !path.startsWith('/intent') &&
+        !path.startsWith('/share') &&
+        !path.startsWith('/search') &&
+        !socialLinks['twitter']
+      ) {
+        socialLinks['twitter'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'github.com') {
+      if (
+        path.length > 1 &&
+        !path.startsWith('/topics') &&
+        !path.startsWith('/features') &&
+        !path.startsWith('/login') &&
+        !socialLinks['github']
+      ) {
+        socialLinks['github'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'instagram.com') {
+      if (path.length > 1 && !path.startsWith('/p/') && !socialLinks['instagram']) {
+        socialLinks['instagram'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'facebook.com' || host === 'fb.com') {
+      if (path.length > 1 && !path.startsWith('/sharer') && !socialLinks['facebook']) {
+        socialLinks['facebook'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'youtube.com' || host === 'youtu.be') {
+      if (path.length > 1 && !socialLinks['youtube']) {
+        socialLinks['youtube'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 't.me' || host === 'telegram.me') {
+      if (path.length > 1 && !socialLinks['telegram']) {
+        socialLinks['telegram'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'discord.gg' || (host === 'discord.com' && path.startsWith('/invite/'))) {
+      if (!socialLinks['discord']) {
+        socialLinks['discord'] = urlStr;
+      }
+      return 'social';
+    }
+    if (host === 'wa.me' || host === 'api.whatsapp.com') {
+      if (!socialLinks['whatsapp']) {
+        socialLinks['whatsapp'] = urlStr;
+      }
+      return 'social';
+    }
+
+    if (EXTERNAL_SITE_BLOCKLIST.has(parsed.hostname.toLowerCase()) || EXTERNAL_SITE_BLOCKLIST.has(host)) {
+      return 'ignored';
+    }
+
+    if (/\.(png|jpg|jpeg|gif|svg|webp|ico|css|js|woff2?|ttf|pdf)$/i.test(path)) {
+      return 'ignored';
+    }
+
+    return 'external';
+  } catch {
+    return 'ignored';
+  }
+}
+
+/**
+ * Extracts public contact details (email, phone, WhatsApp) and social/website URLs
+ * from plain text or raw HTML.
+ */
+export function extractContactsAndSocials(text: string): ExtractedContactsAndSocials {
+  const socialLinks: Record<string, string> = {};
+  const externalUrls: string[] = [];
+
+  if (!text) {
+    return { email: null, phone: null, whatsappUrl: null, socialLinks, externalUrls };
+  }
+
+  const decoded = decodeHtmlEntities(text);
+
+  // 1. Extract mailto: links first, then plain email addresses
+  let email: string | null = null;
+  const mailtoMatch = decoded.match(/mailto:([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i);
+  if (mailtoMatch?.[1] && !EMAIL_IGNORE_PATTERNS.some((re) => re.test(mailtoMatch[1]!))) {
+    email = mailtoMatch[1].trim();
+  }
+  if (!email) {
+    const emailMatches = decoded.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? [];
+    for (const candidate of emailMatches) {
+      if (!EMAIL_IGNORE_PATTERNS.some((re) => re.test(candidate))) {
+        email = candidate.trim();
+        break;
+      }
+    }
+  }
+  if (email) {
+    socialLinks['email'] = email;
+  }
+
+  // 2. Extract URLs (both href attributes and inline URLs)
+  const urlMatches = decoded.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  const seenExternal = new Set<string>();
+  for (const raw of urlMatches) {
+    const cleaned = cleanMatchedUrl(raw);
+    if (!cleaned) continue;
+    const kind = classifySocialUrl(cleaned, socialLinks);
+    if (kind === 'external' && !seenExternal.has(cleaned)) {
+      seenExternal.add(cleaned);
+      externalUrls.push(cleaned);
+    }
+  }
+  if (externalUrls[0] && !socialLinks['website']) {
+    socialLinks['website'] = externalUrls[0];
+  }
+
+  // 3. Extract tel: links or formatted phone numbers (10-15 digits)
+  let phone: string | null = null;
+  const telMatch = decoded.match(/tel:([+\d().\-\s]{7,25})/i);
+  if (telMatch?.[1]) {
+    const digits = telMatch[1].replace(/\D/g, '');
+    if (digits.length >= 10 && digits.length <= 15) {
+      phone = telMatch[1].trim();
+    }
+  }
+  if (!phone) {
+    const phoneRegex = /(?:^|[\s(>])((?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4})(?=$|[\s,.;)<])/g;
+    let m: RegExpExecArray | null;
+    while ((m = phoneRegex.exec(decoded)) !== null) {
+      const candidate = m[1]?.trim() ?? '';
+      const digits = candidate.replace(/\D/g, '');
+      // Require separator or leading '+' so 10-digit timestamps/IDs are ignored
+      if (digits.length >= 10 && digits.length <= 15 && /[+\-().\s]/.test(candidate)) {
+        phone = candidate;
+        break;
+      }
+    }
+  }
+
+  let whatsappUrl: string | null = socialLinks['whatsapp'] ?? null;
+  if (!whatsappUrl && phone) {
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length >= 10) {
+      whatsappUrl = `https://wa.me/${digits}`;
+    }
+  }
+
+  return { email, phone, whatsappUrl, socialLinks, externalUrls };
+}
+
+/**
+ * Merges multiple social link maps into one, keeping non-empty values and earlier keys on conflict.
+ */
+export function mergeSocialLinks(
+  ...maps: Array<Record<string, string | null | undefined> | null | undefined>
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const map of maps) {
+    if (!map) continue;
+    for (const [key, val] of Object.entries(map)) {
+      if (typeof val === 'string' && val.trim() && !merged[key]) {
+        merged[key] = val.trim();
+      }
+    }
+  }
+  return merged;
+}

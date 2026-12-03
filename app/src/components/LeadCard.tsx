@@ -4,6 +4,7 @@ import { useTheme } from '../hooks/useTheme';
 import type { Lead } from '../types/lead';
 import { supabase } from '../lib/supabase';
 import { LeadDetailModal } from './LeadDetailModal';
+import { resolveLeadContacts } from '../utils/leadContacts';
 
 interface LeadCardProps {
   lead: Lead;
@@ -114,6 +115,7 @@ export function LeadCard({
   const styles = getStyles(colors);
   const approxTime = getApproxLocalTime(lead.country, lead.timezone);
   const osmUrl = getOsmUrl(lead);
+  const contacts = resolveLeadContacts(lead);
 
   async function handleAction(newStatus: string, undoFn?: () => Promise<void>) {
     setActionLoading(true);
@@ -574,6 +576,42 @@ export function LeadCard({
         </Text>
       )}
 
+      {/* Extracted contact & social links preview */}
+      {(contacts.email || contacts.phone || contacts.website || contacts.socialItems.length > 0) && (
+        <View style={styles.contactsPreviewRow} accessibilityLabel="Extracted contacts preview">
+          {contacts.email && (
+            <TouchableOpacity
+              style={[styles.contactChip, { backgroundColor: colors.primary + '14' }]}
+              onPress={() => openUrl(`mailto:${contacts.email}`)}
+              accessibilityRole="link"
+            >
+              <Text style={[styles.contactChipText, { color: colors.primary }]} numberOfLines={1}>
+                ✉️ {contacts.email}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {contacts.phone && (
+            <TouchableOpacity
+              style={[styles.contactChip, { backgroundColor: colors.success + '16' }]}
+              onPress={() => openUrl(`tel:${contacts.phone}`)}
+              accessibilityRole="link"
+            >
+              <Text style={[styles.contactChipText, { color: colors.success }]}>📞 {contacts.phone}</Text>
+            </TouchableOpacity>
+          )}
+          {contacts.socialItems.slice(0, 3).map((item) => (
+            <TouchableOpacity
+              key={item.key}
+              style={styles.contactChip}
+              onPress={() => openUrl(item.url)}
+              accessibilityRole="link"
+            >
+              <Text style={styles.contactChipText}>↗ {item.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
       {/* Found at */}
       <Text style={styles.timestamp} accessibilityLabel={`Found ${formatRelativeTime(lead.found_at)}`}>
         🕐 {formatRelativeTime(lead.found_at)}
@@ -768,19 +806,24 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     card: {
       backgroundColor: colors.surface,
-      borderRadius: 12,
-      padding: 14,
-      marginBottom: 10,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 12,
       borderWidth: 1,
       borderColor: colors.border,
+      shadowColor: '#0F172A',
+      shadowOpacity: 0.05,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 2,
     },
-    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
     headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     checkbox: {
-      width: 20,
-      height: 20,
-      borderRadius: 4,
+      width: 22,
+      height: 22,
+      borderRadius: 6,
       borderWidth: 1.5,
       borderColor: colors.mutedForeground,
       alignItems: 'center',
@@ -800,20 +843,20 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       color: colors.primaryForeground,
     },
     expandButton: {
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: 6,
-      backgroundColor: colors.muted,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 8,
+      backgroundColor: colors.primary + '14',
     },
     expandButtonText: {
       fontSize: 11,
-      fontWeight: '600',
-      color: colors.textSecondary,
+      fontWeight: '700',
+      color: colors.primary,
     },
-    leadCode: { fontSize: 12, fontWeight: '700', color: colors.mutedForeground, letterSpacing: 0.5 },
-    statusBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
-    statusBadgeText: { fontSize: 11, color: '#fff', fontWeight: '600' },
-    title: { fontSize: 15, fontWeight: '600', color: colors.text, marginBottom: 6 },
+    leadCode: { fontSize: 12, fontWeight: '800', color: colors.primary, letterSpacing: 0.4 },
+    statusBadge: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 99 },
+    statusBadgeText: { fontSize: 10.5, color: '#fff', fontWeight: '700', textTransform: 'capitalize' },
+    title: { fontSize: 16, fontWeight: '700', color: colors.text, marginBottom: 8, lineHeight: 22 },
     scoreRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
     score: { fontSize: 14, fontWeight: '700' },
     reason: { fontSize: 13, color: colors.textSecondary, flex: 1 },
@@ -838,11 +881,14 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     redFlagChip: { backgroundColor: colors.error + '20', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
     redFlagText: { fontSize: 11, color: colors.error },
     followUpText: { fontSize: 12, color: colors.primary, fontWeight: '600', marginBottom: 4 },
-    timestamp: { fontSize: 12, color: colors.mutedForeground, marginBottom: 4 },
-    draftContainer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.muted, borderRadius: 6, padding: 8, marginBottom: 8 },
+    contactsPreviewRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
+    contactChip: { backgroundColor: colors.muted, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+    contactChipText: { fontSize: 11, fontWeight: '600', color: colors.textSecondary },
+    timestamp: { fontSize: 12, color: colors.mutedForeground, marginBottom: 6 },
+    draftContainer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.muted, borderRadius: 10, padding: 10, marginBottom: 8 },
     draftLine: { fontSize: 13, color: colors.textSecondary, fontStyle: 'italic', flex: 1 },
-    copyButton: { paddingHorizontal: 8, paddingVertical: 4, backgroundColor: colors.primary, borderRadius: 4, marginLeft: 8 },
-    copyButtonText: { color: colors.primaryForeground, fontSize: 11, fontWeight: '600' },
+    copyButton: { paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.primary, borderRadius: 6, marginLeft: 8 },
+    copyButtonText: { color: colors.primaryForeground, fontSize: 11, fontWeight: '700' },
     detailSection: {
       marginTop: 8,
       paddingTop: 8,
@@ -939,12 +985,12 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       fontWeight: '600',
     },
     pickerRow: { flexDirection: 'row', gap: 6, marginBottom: 8, flexWrap: 'wrap' },
-    pickerChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: colors.primary + '20' },
-    pickerChipText: { fontSize: 12, fontWeight: '600', color: colors.primary },
-    actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-    actionButton: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 },
-    actionButtonText: { fontSize: 12, fontWeight: '600', color: '#fff' },
-    undoToast: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, padding: 8, backgroundColor: colors.secondary, borderRadius: 6 },
+    pickerChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, backgroundColor: colors.primary + '16' },
+    pickerChipText: { fontSize: 12, fontWeight: '700', color: colors.primary },
+    actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
+    actionButton: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 8 },
+    actionButtonText: { fontSize: 12, fontWeight: '700', color: '#fff' },
+    undoToast: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, padding: 10, backgroundColor: colors.secondary, borderRadius: 10 },
     undoText: { color: colors.text, fontSize: 13 },
     undoButton: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   });

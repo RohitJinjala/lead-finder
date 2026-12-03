@@ -54,6 +54,10 @@ jest.mock('../lib/supabase', () => {
         update: jest.fn().mockReturnValue({
           eq: jest.fn().mockResolvedValue({ error: null }),
         }),
+        delete: jest.fn().mockReturnValue({
+          eq: jest.fn().mockResolvedValue({ error: null }),
+        }),
+        insert: jest.fn().mockResolvedValue({ error: null }),
       };
     }
     return {
@@ -147,5 +151,29 @@ describe('DealsScreen', () => {
       expect.stringContaining('04-11-WEB-0001 · Mobile App MVP'),
       expect.any(Array)
     );
+  });
+
+  it('prompts delete confirmation and deletes a deal when confirmed', async () => {
+    renderScreen();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Delete deal 04-11-WEB-0001')).toBeTruthy();
+    });
+
+    fireEvent.press(screen.getByLabelText('Delete deal 04-11-WEB-0001'));
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Delete Deal',
+      expect.stringContaining('04-11-WEB-0001 · Mobile App MVP'),
+      expect.any(Array)
+    );
+
+    const buttons = (Alert.alert as jest.Mock).mock.calls[0]?.[2] as Array<{ text: string; onPress?: () => Promise<void> }>;
+    const deleteAction = buttons.find((b) => b.text === 'Delete');
+    await deleteAction?.onPress?.();
+
+    await waitFor(() => {
+      expect(screen.getByText('Deleted deal 04-11-WEB-0001')).toBeTruthy();
+    });
   });
 });

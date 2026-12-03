@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
+import { enrichLeadContacts } from '../enrichment.js';
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; LeadFinderPersonal/1.0; +https://github.com)';
 const TIMEOUT_MS = 15_000;
@@ -146,6 +147,10 @@ export async function fetchRedditRSS(
 
       const subMatch = item.link.match(/\/r\/([^/]+)\//i);
       const sourceLabel = subMatch?.[1] ? `reddit:r/${subMatch[1]}` : `reddit:r/${cleanSubs[0] ?? 'forhire'}`;
+      const enriched = await enrichLeadContacts({
+        title: item.title,
+        body: item.content,
+      });
 
       const { error } = await supabase.from('leads').insert({
         module: 'web',
@@ -155,6 +160,9 @@ export async function fetchRedditRSS(
         title: item.title.slice(0, 500),
         body: item.content.slice(0, BODY_MAX),
         posted_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
+        phone: enriched.phone,
+        whatsapp_url: enriched.whatsappUrl,
+        social_links: enriched.socialLinks,
         status: 'new',
         scored: false,
       });

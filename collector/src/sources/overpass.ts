@@ -66,9 +66,20 @@ export function extractPhone(tags: Record<string, string>): string | null {
 
 export function extractSocialLinks(tags: Record<string, string>): Record<string, string> {
   const links: Record<string, string> = {};
-  if (tags['contact:facebook'] ?? tags['facebook']) links['facebook'] = tags['contact:facebook'] ?? tags['facebook'] ?? '';
-  if (tags['contact:instagram'] ?? tags['instagram']) links['instagram'] = tags['contact:instagram'] ?? tags['instagram'] ?? '';
-  if (tags['contact:twitter'] ?? tags['twitter']) links['twitter'] = tags['contact:twitter'] ?? tags['twitter'] ?? '';
+  const fb = tags['contact:facebook'] ?? tags['facebook'];
+  const ig = tags['contact:instagram'] ?? tags['instagram'];
+  const tw = tags['contact:twitter'] ?? tags['twitter'];
+  const li = tags['contact:linkedin'] ?? tags['linkedin'];
+  const yt = tags['contact:youtube'] ?? tags['youtube'];
+  const wa = tags['contact:whatsapp'] ?? tags['whatsapp'];
+  const email = tags['contact:email'] ?? tags['email'];
+  if (fb) links['facebook'] = fb;
+  if (ig) links['instagram'] = ig;
+  if (tw) links['twitter'] = tw;
+  if (li) links['linkedin'] = li;
+  if (yt) links['youtube'] = yt;
+  if (wa) links['whatsapp'] = wa;
+  if (email) links['email'] = email;
   return links;
 }
 

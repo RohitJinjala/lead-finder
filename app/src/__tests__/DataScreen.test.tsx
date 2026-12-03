@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { Alert, Share } from 'react-native';
-import DataScreen, { leadsToCsv, dealsToCsv } from '../../app/settings/data';
+import DataScreen, { leadsToCsv, dealsToCsv, getExportDateRange, filterRowsByIsoRange } from '../../app/settings/data';
 import { ThemeContext } from '../hooks/useTheme';
 import { lightColors } from '../types/theme';
 import { supabase } from '../lib/supabase';
@@ -269,6 +269,30 @@ describe('DataScreen & CSV Export', () => {
         expect.stringContaining('Archive rejected leads older than 30 days?'),
         expect.any(Array)
       );
+    });
+
+    it('renders Today and Yesterday date filter chips and filters rows by ISO range', () => {
+      const now = new Date('2026-12-03T12:00:00+05:30');
+      const todayBounds = getExportDateRange('today', '', '', now);
+      const yestBounds = getExportDateRange('yesterday', '', '', now);
+
+      const sampleRows = [
+        { id: '1', found_at: '2026-12-03T06:00:00Z' },
+        { id: '2', found_at: '2026-12-02T06:00:00Z' },
+        { id: '3', found_at: '2026-11-28T06:00:00Z' },
+      ];
+
+      expect(filterRowsByIsoRange(sampleRows, 'found_at', todayBounds.startIso, todayBounds.endIso).map((r) => r.id)).toEqual(['1']);
+      expect(filterRowsByIsoRange(sampleRows, 'found_at', yestBounds.startIso, yestBounds.endIso).map((r) => r.id)).toEqual(['2']);
+
+      renderScreen();
+      expect(screen.getByLabelText('Export range Today')).toBeTruthy();
+      expect(screen.getByLabelText('Export range Yesterday')).toBeTruthy();
+      expect(screen.getByLabelText('Export range Custom')).toBeTruthy();
+
+      fireEvent.press(screen.getByLabelText('Export range Custom'));
+      expect(screen.getByLabelText('Export start date')).toBeTruthy();
+      expect(screen.getByLabelText('Export end date')).toBeTruthy();
     });
   });
 });

@@ -16,6 +16,7 @@ import { formatHtmlToReadableText } from '@lead-finder/shared';
 import { useTheme } from '../hooks/useTheme';
 import { supabase } from '../lib/supabase';
 import type { Lead } from '../types/lead';
+import { resolveLeadContacts } from '../utils/leadContacts';
 
 interface LeadDetailModalProps {
   lead: Lead | null;
@@ -25,11 +26,11 @@ interface LeadDetailModalProps {
 }
 
 const STATUS_HELP: Record<string, string> = {
-  new: 'New — Newly discovered lead waiting for your review.',
-  acceptable: 'Acceptable — Approved lead saved in your active pipeline.',
-  contacted: 'Contacted — You reached out to this client (logged on Calendar).',
+  new: 'New — Newly discovered lead waiting for review.',
+  acceptable: 'Acceptable — Approved lead in your active pipeline.',
+  contacted: 'Contacted — Outreach sent and logged to Calendar.',
   replied: 'Replied — Client responded to your message.',
-  won: 'Won — Client hired you! Automatically added as a Deal in the Deals tab.',
+  won: 'Won — Converted to an active Deal in the Deals tab.',
   lost: 'Lost — Opportunity closed without winning.',
   rejected: 'Rejected — Marked not a fit.',
 };
@@ -41,6 +42,13 @@ function getErrorMsg(err: unknown, fallback: string): string {
     if (typeof m === 'string' && m.trim()) return m;
   }
   return fallback;
+}
+
+function getScoreBadgeColor(score: number | null, colors: ReturnType<typeof useTheme>['colors']): string {
+  if (score === null) return colors.mutedForeground;
+  if (score >= 75) return colors.score.high;
+  if (score >= 50) return colors.score.medium;
+  return colors.score.low;
 }
 
 export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetailModalProps) {
@@ -61,12 +69,27 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
+  const contacts = resolveLeadContacts(lead);
+  const hasAnyContacts =
+    Boolean(contacts.email || contacts.phone || contacts.whatsappUrl || contacts.website) ||
+    contacts.socialItems.length > 0;
+  const scoreColor = getScoreBadgeColor(lead.score, colors);
 
   function openUrl(url: string) {
     if (Platform.OS === 'web') {
       window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       void Linking.openURL(url);
+    }
+  }
+
+  function handleCopyDraft() {
+    if (!lead?.draft_line) return;
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(lead.draft_line);
+      Alert.alert('Copied', 'Draft pitch line copied to clipboard.');
+    } else {
+      Alert.alert('Draft Opening Line', lead.draft_line);
     }
   }
 
@@ -180,8 +203,18 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
       <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom']}>
         {/* Top Modal Header */}
         <View style={styles.modalHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.modalCode}>{lead.lead_code}</Text>
+          <View style={styles.modalHeaderLeft}>
+            <View style={styles.badgeRow}>
+              <Text style={styles.modalCode}>{lead.lead_code}</Text>
+              <View style={[styles.modulePill, { backgroundColor: colors.primary + '16' }]}>
+                <Text style={[styles.modulePillText, { color: colors.primary }]}>
+                  {lead.module === 'maps' ? 'MAPS' : 'WEB'}
+                </Text>
+              </View>
+              <View style={[styles.statusPill, { backgroundColor: colors.statusBadge[lead.status] ?? colors.primary }]}>
+                <Text style={styles.statusPillText}>{(lead.status ?? 'new').toUpperCase()}</Text>
+              </View>
+            </View>
             <Text style={styles.modalStatusText}>
               {STATUS_HELP[lead.status] ?? `Status: ${lead.status}`}
             </Text>
@@ -199,26 +232,135 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
         <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalContent}>
           <Text style={styles.title}>{lead.title}</Text>
 
-          {/* Score & Source Summary */}
+          {/* Score & Source Hero Card */}
           <View style={styles.summaryCard}>
-            <Text style={styles.scoreText}>
-              {lead.scored ? `⭐ Score: ${lead.score}/100` : '⚠️ Unscored yet'}
-            </Text>
+            <View style={styles.scoreHeroRow}>
+              <View style={[styles.scoreHeroBadge, { borderColor: scoreColor, backgroundColor: scoreColor + '16' }]}>
+                <Text style={[styles.scoreHeroValue, { color: scoreColor }]}>
+                  {lead.scored && lead.score != null ? lead.score : '—'}
+                </Text>
+                <Text style={[styles.scoreHeroUnit, { color: scoreColor }]}>/100</Text>
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={styles.scoreText}>
+                  {lead.scored ? `⭐ Score: ${lead.score}/100` : '⚠️ Unscored yet'}
+                </Text>
+                {lead.scored_by && (
+                  <Text style={styles.metaSmall}>🤖 Scored by: {lead.scored_by}</Text>
+                )}
+              </View>
+            </View>
+
             {lead.reason && <Text style={styles.reasonText}>{lead.reason}</Text>}
-            {lead.scored_by && (
-              <Text style={styles.metaSmall}>🤖 Scored by: {lead.scored_by}</Text>
-            )}
+
             <View style={styles.metaChips}>
               <Text style={styles.metaChip}>📡 {lead.source}</Text>
               {lead.country && <Text style={styles.metaChip}>🌍 {lead.country}</Text>}
               {lead.budget_amount != null && (
                 <Text style={styles.metaChip}>
-                  💰 {lead.currency ?? 'USD'} {lead.budget_amount}
+                  💰 {lead.currency ?? 'USD'} {lead.budget_amount.toLocaleString()}
                 </Text>
               )}
               {lead.city && <Text style={styles.metaChip}>📍 {lead.city}</Text>}
             </View>
           </View>
+
+          {/* Deep Extracted Contacts & Social Profiles */}
+          {(hasAnyContacts || lead.module === 'maps') && (
+            <View style={styles.sectionCard} accessibilityLabel="Contacts and social profiles">
+              <Text style={styles.sectionTitle}>Contacts & Social Profiles</Text>
+              {lead.business_name && <Text style={styles.bodyParagraph}>🏢 {lead.business_name}</Text>}
+              {lead.address && <Text style={styles.bodyParagraph}>🏠 {lead.address}</Text>}
+              {contacts.email && (
+                <Text style={styles.contactLine} selectable>
+                  ✉️ {contacts.email}
+                </Text>
+              )}
+              {contacts.phone && (
+                <Text style={styles.contactLine} selectable>
+                  📞 {contacts.phone}
+                </Text>
+              )}
+              {contacts.website && (
+                <Text style={styles.contactLine} selectable>
+                  🌐 {contacts.website}
+                </Text>
+              )}
+              {lead.suggested_offer && (
+                <Text style={styles.bodyParagraph}>💡 Suggested Offer: {lead.suggested_offer}</Text>
+              )}
+
+              <View style={styles.chipsWrap}>
+                {contacts.email && (
+                  <TouchableOpacity
+                    style={[styles.socialChipBtn, { backgroundColor: colors.primary + '16' }]}
+                    onPress={() => openUrl(`mailto:${contacts.email}`)}
+                    accessibilityRole="link"
+                    accessibilityLabel={`Email ${contacts.email}`}
+                  >
+                    <Text style={[styles.socialChipText, { color: colors.primary }]}>✉️ Email</Text>
+                  </TouchableOpacity>
+                )}
+                {contacts.phone && (
+                  <TouchableOpacity
+                    style={[styles.socialChipBtn, { backgroundColor: colors.success + '18' }]}
+                    onPress={() => openUrl(`tel:${contacts.phone}`)}
+                    accessibilityRole="link"
+                    accessibilityLabel={`Call ${contacts.phone}`}
+                  >
+                    <Text style={[styles.socialChipText, { color: colors.success }]}>📞 Call</Text>
+                  </TouchableOpacity>
+                )}
+                {contacts.whatsappUrl && (
+                  <TouchableOpacity
+                    style={[styles.socialChipBtn, { backgroundColor: '#25D366' }]}
+                    onPress={() => openUrl(contacts.whatsappUrl!)}
+                    accessibilityRole="link"
+                    accessibilityLabel="Open WhatsApp chat"
+                  >
+                    <Text style={[styles.socialChipText, { color: '#ffffff' }]}>💬 WhatsApp</Text>
+                  </TouchableOpacity>
+                )}
+                {contacts.website && (
+                  <TouchableOpacity
+                    style={[styles.socialChipBtn, { backgroundColor: colors.muted }]}
+                    onPress={() => openUrl(contacts.website!)}
+                    accessibilityRole="link"
+                    accessibilityLabel="Open company website"
+                  >
+                    <Text style={[styles.socialChipText, { color: colors.text }]}>🌐 Website</Text>
+                  </TouchableOpacity>
+                )}
+                {contacts.socialItems.map((item) => (
+                  <TouchableOpacity
+                    key={item.key}
+                    style={[styles.socialChipBtn, { backgroundColor: colors.muted }]}
+                    onPress={() => openUrl(item.url)}
+                    accessibilityRole="link"
+                    accessibilityLabel={`Open ${item.label}`}
+                  >
+                    <Text style={[styles.socialChipText, { color: colors.text }]}>↗ {item.label}</Text>
+                  </TouchableOpacity>
+                ))}
+                {lead.module === 'maps' && (
+                  <TouchableOpacity
+                    style={[styles.socialChipBtn, { backgroundColor: colors.primary }]}
+                    onPress={() =>
+                      openUrl(
+                        `https://www.google.com/search?q=${encodeURIComponent(
+                          `${lead.business_name ?? ''} ${lead.city ?? ''} official website`
+                        )}`
+                      )
+                    }
+                    accessibilityRole="link"
+                    accessibilityLabel="Verify business on Google"
+                  >
+                    <Text style={[styles.socialChipText, { color: '#ffffff' }]}>🔍 Verify on Google</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          )}
 
           {/* Formatted Description (Clean paragraphs & bullet points) */}
           <View style={styles.sectionCard}>
@@ -237,7 +379,17 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
           {/* Draft Opening Line */}
           {lead.draft_line && (
             <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Draft Pitch Line</Text>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>Draft Pitch Line</Text>
+                <TouchableOpacity
+                  style={styles.copyBadgeBtn}
+                  onPress={handleCopyDraft}
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy draft pitch line"
+                >
+                  <Text style={styles.copyBadgeText}>Copy</Text>
+                </TouchableOpacity>
+              </View>
               <Text style={styles.draftText} selectable>
                 {lead.draft_line}
               </Text>
@@ -255,7 +407,7 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
               )}
               {lead.tech_stack && lead.tech_stack.length > 0 && (
                 <>
-                  <Text style={[styles.sectionTitle, { marginTop: 6 }]}>Tech Stack</Text>
+                  <Text style={[styles.sectionTitle, { marginTop: 4 }]}>Tech Stack</Text>
                   <View style={styles.chipsWrap}>
                     {lead.tech_stack.map((t) => (
                       <View key={t} style={styles.techChip}>
@@ -265,41 +417,6 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
                   </View>
                 </>
               )}
-            </View>
-          )}
-
-          {/* Maps Specific Contact Info */}
-          {lead.module === 'maps' && (
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Business Info (OpenStreetMap)</Text>
-              {lead.business_name && <Text style={styles.bodyParagraph}>🏢 {lead.business_name}</Text>}
-              {lead.address && <Text style={styles.bodyParagraph}>🏠 {lead.address}</Text>}
-              {lead.phone && <Text style={styles.bodyParagraph}>📞 {lead.phone}</Text>}
-              {lead.suggested_offer && (
-                <Text style={styles.bodyParagraph}>💡 Suggested Offer: {lead.suggested_offer}</Text>
-              )}
-              <View style={styles.chipsWrap}>
-                {lead.whatsapp_url && (
-                  <TouchableOpacity
-                    style={[styles.actionBtn, { backgroundColor: '#25D366' }]}
-                    onPress={() => openUrl(lead.whatsapp_url!)}
-                  >
-                    <Text style={styles.actionBtnText}>WhatsApp</Text>
-                  </TouchableOpacity>
-                )}
-                <TouchableOpacity
-                  style={[styles.actionBtn, { backgroundColor: colors.primary }]}
-                  onPress={() =>
-                    openUrl(
-                      `https://www.google.com/search?q=${encodeURIComponent(
-                        `${lead.business_name ?? ''} ${lead.city ?? ''} official website`
-                      )}`
-                    )
-                  }
-                >
-                  <Text style={styles.actionBtnText}>🔍 Verify on Google</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           )}
 
@@ -354,11 +471,11 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
                 </TouchableOpacity>
               )}
               <TouchableOpacity
-                style={[styles.actionBtn, { backgroundColor: '#fee2e2' }]}
+                style={[styles.actionBtn, { backgroundColor: colors.error + '18' }]}
                 onPress={() => void handleDelete()}
                 disabled={actionLoading}
               >
-                <Text style={[styles.actionBtnText, { color: '#b91c1c' }]}>🗑 Delete</Text>
+                <Text style={[styles.actionBtnText, { color: colors.error }]}>🗑 Delete</Text>
               </TouchableOpacity>
             </View>
 
@@ -440,100 +557,145 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 16,
-      paddingVertical: 12,
+      paddingVertical: 14,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       backgroundColor: colors.surface,
       gap: 10,
     },
-    modalCode: { fontSize: 13, fontWeight: '700', color: colors.primary },
-    modalStatusText: { fontSize: 11, color: colors.mutedForeground, marginTop: 2 },
+    modalHeaderLeft: { flex: 1, gap: 4 },
+    badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+    modalCode: { fontSize: 13, fontWeight: '800', color: colors.primary, letterSpacing: 0.4 },
+    modulePill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 },
+    modulePillText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+    statusPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 99 },
+    statusPillText: { fontSize: 10, fontWeight: '700', color: '#ffffff' },
+    modalStatusText: { fontSize: 11, color: colors.mutedForeground },
     closeBtn: {
       backgroundColor: colors.muted,
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 10,
     },
     closeBtnText: { fontSize: 13, fontWeight: '700', color: colors.text },
     modalScroll: { flex: 1 },
-    modalContent: { padding: 16, gap: 14, paddingBottom: 40 },
-    title: { fontSize: 18, fontWeight: '700', color: colors.text, lineHeight: 24 },
+    modalContent: { padding: 16, gap: 14, paddingBottom: 44 },
+    title: { fontSize: 20, fontWeight: '800', color: colors.text, lineHeight: 27, letterSpacing: -0.3 },
     summaryCard: {
       backgroundColor: colors.surface,
-      borderRadius: 10,
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 12,
-      gap: 6,
+      padding: 14,
+      gap: 10,
+      shadowColor: '#000',
+      shadowOpacity: 0.04,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
     },
-    scoreText: { fontSize: 15, fontWeight: '700', color: colors.text },
-    reasonText: { fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
+    scoreHeroRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    scoreHeroBadge: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      borderWidth: 1.5,
+    },
+    scoreHeroValue: { fontSize: 20, fontWeight: '800' },
+    scoreHeroUnit: { fontSize: 11, fontWeight: '700', marginLeft: 1 },
+    scoreText: { fontSize: 14, fontWeight: '700', color: colors.text },
+    reasonText: { fontSize: 13.5, color: colors.textSecondary, lineHeight: 20 },
     metaSmall: { fontSize: 12, color: colors.mutedForeground },
-    metaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+    metaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
     metaChip: {
       fontSize: 12,
+      fontWeight: '600',
       color: colors.text,
       backgroundColor: colors.muted,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
     },
     sectionCard: {
       backgroundColor: colors.surface,
-      borderRadius: 10,
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 12,
+      padding: 14,
       gap: 8,
+      shadowColor: '#000',
+      shadowOpacity: 0.04,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
     },
-    sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
-    bodyParagraph: { fontSize: 13, color: colors.textSecondary, lineHeight: 20 },
+    sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    sectionTitle: { fontSize: 14, fontWeight: '800', color: colors.text, letterSpacing: 0.2 },
+    bodyParagraph: { fontSize: 13.5, color: colors.textSecondary, lineHeight: 21 },
+    contactLine: { fontSize: 13, fontWeight: '600', color: colors.text, lineHeight: 20 },
+    socialChipBtn: {
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 10,
+    },
+    socialChipText: { fontSize: 12, fontWeight: '700' },
+    copyBadgeBtn: {
+      backgroundColor: colors.primary + '16',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    copyBadgeText: { fontSize: 12, fontWeight: '700', color: colors.primary },
     draftText: {
-      fontSize: 13,
+      fontSize: 13.5,
       color: colors.text,
       fontStyle: 'italic',
       backgroundColor: colors.background,
-      padding: 10,
-      borderRadius: 6,
-      lineHeight: 19,
+      padding: 12,
+      borderRadius: 10,
+      borderLeftWidth: 3,
+      borderLeftColor: colors.primary,
+      lineHeight: 20,
     },
-    chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
     techChip: {
-      backgroundColor: colors.primary + '15',
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 6,
+      backgroundColor: colors.primary + '16',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
     },
-    techChipText: { fontSize: 12, fontWeight: '600', color: colors.primary },
-    guideText: { fontSize: 12, color: colors.mutedForeground, lineHeight: 17 },
-    actionBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 },
+    techChipText: { fontSize: 12, fontWeight: '700', color: colors.primary },
+    guideText: { fontSize: 12, color: colors.mutedForeground, lineHeight: 18 },
+    actionBtn: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10 },
     actionBtnText: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
     followBtn: {
       backgroundColor: colors.muted,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 10,
     },
     followBtnText: { fontSize: 12, fontWeight: '600', color: colors.text },
     notesInput: {
       backgroundColor: colors.background,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 8,
-      padding: 10,
+      borderRadius: 12,
+      padding: 12,
       color: colors.text,
-      fontSize: 13,
-      minHeight: 72,
+      fontSize: 13.5,
+      minHeight: 80,
       textAlignVertical: 'top',
       marginTop: 4,
     },
     saveNotesBtn: {
       backgroundColor: colors.primary,
-      paddingVertical: 9,
-      borderRadius: 6,
+      paddingVertical: 11,
+      borderRadius: 10,
       alignItems: 'center',
+      marginTop: 2,
     },
-    saveNotesBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+    saveNotesBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
   });
 }
-

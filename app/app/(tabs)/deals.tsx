@@ -35,10 +35,18 @@ export default function DealsScreen() {
   const [loading, setLoading] = useState(false);
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
   const [undoToast, setUndoToast] = useState<string | null>(null);
+  const [undoAction, setUndoAction] = useState<(() => Promise<void>) | null>(null);
+  const [undoTimer, setUndoTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     fetchDeals();
   }, [tab]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimer) clearTimeout(undoTimer);
+    };
+  }, [undoTimer]);
 
   async function fetchDeals() {
     setLoading(true);
@@ -58,11 +66,15 @@ export default function DealsScreen() {
     }
   }
 
-  function showToast(msg: string) {
+  function showToast(msg: string, onUndo?: () => Promise<void>) {
+    if (undoTimer) clearTimeout(undoTimer);
     setUndoToast(msg);
-    setTimeout(() => {
+    setUndoAction(onUndo ? () => onUndo : null);
+    const t = setTimeout(() => {
       setUndoToast(null);
-    }, 4000);
+      setUndoAction(null);
+    }, 5000);
+    setUndoTimer(t);
   }
 
   function handleMarkComplete(deal: Deal) {
@@ -132,6 +144,56 @@ export default function DealsScreen() {
     );
   }
 
+  function handleDeleteDeal(deal: Deal) {
+    Alert.alert(
+      'Delete Deal',
+      `Permanently delete "${deal.deal_code} · ${deal.project}" from ${deal.state === 'live' ? 'Live' : 'Completed'} Deals?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setLoading(true);
+            try {
+              const { error } = await supabase
+                .from('deals')
+                .delete()
+                .eq('id', deal.id);
+
+              if (error) throw error;
+              setDeals((prev) => prev.filter((d) => d.id !== deal.id));
+              showToast(`Deleted deal ${deal.deal_code}`, async () => {
+                await supabase.from('deals').insert({
+                  id: deal.id,
+                  lead_id: deal.lead_id,
+                  deal_code: deal.deal_code,
+                  client: deal.client,
+                  project: deal.project,
+                  value: deal.value,
+                  currency: deal.currency,
+                  start_date: deal.start_date,
+                  deadline: deal.deadline,
+                  payment_status: deal.payment_status,
+                  state: deal.state,
+                  notes: deal.notes,
+                  created_at: deal.created_at,
+                  completed_at: deal.completed_at,
+                });
+                await fetchDeals();
+              });
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'Failed to delete deal';
+              Alert.alert('Error', msg);
+            } finally {
+              setLoading(false);
+            }
+          },
+        },
+      ]
+    );
+  }
+
   const filteredDeals = deals.filter((d) => {
     if (paymentFilter === 'all') return true;
     return d.payment_status === paymentFilter;
@@ -143,45 +205,67 @@ export default function DealsScreen() {
 
   return (
     <View style={styles.container} accessibilityLabel="Deals Screen">
-      {/* Undo Toast */}
+      {/* Toast with optional Undo */}
       {undoToast && (
         <View style={styles.undoToast} accessibilityLiveRegion="polite">
           <Text style={styles.undoToastText}>{undoToast}</Text>
+          {undoAction && (
+            <TouchableOpacity
+              onPress={() => {
+                if (undoTimer) clearTimeout(undoTimer);
+                setUndoToast(null);
+                const fn = undoAction;
+                setUndoAction(null);
+                void fn();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Undo delete deal"
+            >
+              <Text style={styles.undoBtnText}>Undo</Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
 
-      {/* Tabs */}
-      <View style={styles.tabBar} accessibilityRole="tablist" accessibilityLabel="Deals state tabs">
-        <TouchableOpacity
-          style={[styles.tab, tab === 'live' && styles.tabActive]}
-          onPress={() => setTab('live')}
-          accessibilityRole="tab"
-          accessibilityLabel="Live Deals Tab"
-          accessibilityState={{ selected: tab === 'live' }}
-        >
-          <Text style={[styles.tabText, tab === 'live' && styles.tabTextActive]}>Live Deals</Text>
-        </TouchableOpacity>
+      {/* Segmented Tabs */}
+      <View style={styles.tabBarWrap}>
+        <View style={styles.tabBar} accessibilityRole="tablist" accessibilityLabel="Deals state tabs">
+          <TouchableOpacity
+            style={[styles.tab, tab === 'live' && styles.tabActive]}
+            onPress={() => setTab('live')}
+            accessibilityRole="tab"
+            accessibilityLabel="Live Deals Tab"
+            accessibilityState={{ selected: tab === 'live' }}
+          >
+            <Text style={[styles.tabText, tab === 'live' && styles.tabTextActive]}>Live Deals</Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.tab, tab === 'completed' && styles.tabActive]}
-          onPress={() => setTab('completed')}
-          accessibilityRole="tab"
-          accessibilityLabel="Completed Deals Tab"
-          accessibilityState={{ selected: tab === 'completed' }}
-        >
-          <Text style={[styles.tabText, tab === 'completed' && styles.tabTextActive]}>Completed</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tab, tab === 'completed' && styles.tabActive]}
+            onPress={() => setTab('completed')}
+            accessibilityRole="tab"
+            accessibilityLabel="Completed Deals Tab"
+            accessibilityState={{ selected: tab === 'completed' }}
+          >
+            <Text style={[styles.tabText, tab === 'completed' && styles.tabTextActive]}>Completed</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Summary KPI Bar */}
+      {/* Summary Hero Bar */}
       <View style={styles.summaryBar}>
-        <View>
-          <Text style={styles.summaryLabel}>
-            {tab === 'live' ? 'Pipeline Value' : 'Closed Revenue'}
-          </Text>
-          <Text style={styles.summaryVal}>
-            ${totalValue.toLocaleString()} ({filteredDeals.length} deals)
-          </Text>
+        <View style={styles.summaryHeroCard}>
+          <View>
+            <Text style={styles.summaryLabel}>
+              {tab === 'live' ? 'Pipeline Value' : 'Closed Revenue'}
+            </Text>
+            <Text style={styles.summaryVal}>
+              ${totalValue.toLocaleString()} ({filteredDeals.length} deals)
+            </Text>
+          </View>
+          <View style={styles.countBadge}>
+            <Text style={styles.countBadgeText}>{filteredDeals.length}</Text>
+          </View>
         </View>
 
         {/* Payment Filter Chips */}
@@ -207,9 +291,10 @@ export default function DealsScreen() {
 
       {/* Deals List */}
       {loading ? (
-        <ActivityIndicator color={colors.primary} style={{ marginTop: 24 }} />
+        <ActivityIndicator color={colors.primary} style={{ marginTop: 28 }} />
       ) : filteredDeals.length === 0 ? (
         <View style={styles.emptyContainer}>
+          <Text style={styles.emptyTitle}>Nothing here yet</Text>
           <Text style={styles.emptyText}>
             {tab === 'live' ? 'No live deals currently.' : 'No completed deals yet.'}
           </Text>
@@ -239,7 +324,16 @@ export default function DealsScreen() {
                       item.payment_status === 'unpaid' && styles.badgeUnpaid,
                     ]}
                   >
-                    <Text style={styles.paymentBadgeText}>{item.payment_status.toUpperCase()}</Text>
+                    <Text
+                      style={[
+                        styles.paymentBadgeText,
+                        item.payment_status === 'paid' && styles.badgePaidText,
+                        item.payment_status === 'partial' && styles.badgePartialText,
+                        item.payment_status === 'unpaid' && styles.badgeUnpaidText,
+                      ]}
+                    >
+                      {item.payment_status.toUpperCase()}
+                    </Text>
                   </View>
                 </View>
               </View>
@@ -248,19 +342,32 @@ export default function DealsScreen() {
 
               <View style={styles.cardFooter}>
                 <Text style={styles.dateText}>
-                  {item.deadline ? `Deadline: ${item.deadline}` : `Started: ${item.start_date || item.created_at.slice(0, 10)}`}
+                  {item.deadline
+                    ? `Deadline: ${item.deadline}`
+                    : `Started: ${item.start_date || item.created_at.slice(0, 10)}`}
                 </Text>
 
-                {item.state === 'live' && (
+                <View style={styles.footerActions}>
+                  {item.state === 'live' && (
+                    <TouchableOpacity
+                      style={styles.completeBtn}
+                      onPress={() => handleMarkComplete(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Mark deal ${item.deal_code} complete`}
+                    >
+                      <Text style={styles.completeBtnText}>✓ Complete Deal</Text>
+                    </TouchableOpacity>
+                  )}
+
                   <TouchableOpacity
-                    style={styles.completeBtn}
-                    onPress={() => handleMarkComplete(item)}
+                    style={styles.deleteBtn}
+                    onPress={() => handleDeleteDeal(item)}
                     accessibilityRole="button"
-                    accessibilityLabel={`Mark deal ${item.deal_code} complete`}
+                    accessibilityLabel={`Delete deal ${item.deal_code}`}
                   >
-                    <Text style={styles.completeBtnText}>✓ Complete Deal</Text>
+                    <Text style={styles.deleteBtnText}>🗑 Delete</Text>
                   </TouchableOpacity>
-                )}
+                </View>
               </View>
             </View>
           )}
@@ -275,67 +382,127 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     undoToast: {
-      backgroundColor: colors.primary,
-      padding: 10,
-      margin: 10,
-      borderRadius: 8,
+      flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.text,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      marginHorizontal: 14,
+      marginTop: 10,
+      borderRadius: 12,
     },
-    undoToastText: { color: '#ffffff', fontWeight: '600', fontSize: 13 },
+    undoToastText: { color: colors.background, fontWeight: '600', fontSize: 13, flex: 1 },
+    undoBtnText: { color: colors.primary, fontWeight: '800', fontSize: 13, marginLeft: 12 },
+    tabBarWrap: {
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      paddingBottom: 8,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
     tabBar: {
       flexDirection: 'row',
-      backgroundColor: colors.surface,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
+      backgroundColor: colors.muted,
+      borderRadius: 12,
+      padding: 4,
+      gap: 4,
     },
-    tab: { flex: 1, paddingVertical: 12, alignItems: 'center' },
-    tabActive: { borderBottomWidth: 2, borderBottomColor: colors.primary },
-    tabText: { fontSize: 14, fontWeight: '600', color: colors.mutedForeground },
-    tabTextActive: { color: colors.primary },
+    tab: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 9 },
+    tabActive: {
+      backgroundColor: colors.surface,
+      shadowColor: '#000',
+      shadowOpacity: 0.06,
+      shadowRadius: 4,
+      shadowOffset: { width: 0, height: 1 },
+      elevation: 1,
+    },
+    tabText: { fontSize: 13.5, fontWeight: '600', color: colors.mutedForeground },
+    tabTextActive: { color: colors.primary, fontWeight: '700' },
     summaryBar: {
       padding: 14,
-      backgroundColor: colors.surface,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
+      backgroundColor: colors.background,
       gap: 10,
     },
-    summaryLabel: { fontSize: 12, color: colors.mutedForeground, fontWeight: '500' },
-    summaryVal: { fontSize: 18, fontWeight: '700', color: colors.text },
-    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-    filterChip: {
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 12,
-      backgroundColor: colors.muted,
-    },
-    filterChipActive: { backgroundColor: colors.primary },
-    filterChipText: { fontSize: 10, fontWeight: '700', color: colors.text },
-    filterChipTextActive: { color: '#ffffff' },
-    list: { padding: 14, gap: 12 },
-    emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-    emptyText: { color: colors.mutedForeground, fontSize: 14 },
-    dealCard: {
+    summaryHeroCard: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
       backgroundColor: colors.surface,
-      borderRadius: 10,
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: colors.border,
       padding: 14,
+      shadowColor: '#0F172A',
+      shadowOpacity: 0.04,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
+    },
+    summaryLabel: { fontSize: 12, color: colors.mutedForeground, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
+    summaryVal: { fontSize: 20, fontWeight: '800', color: colors.text, marginTop: 2 },
+    countBadge: {
+      backgroundColor: colors.primary + '16',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 99,
+    },
+    countBadgeText: { fontSize: 13, fontWeight: '800', color: colors.primary },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    filterChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 99,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    filterChipText: { fontSize: 11, fontWeight: '700', color: colors.textSecondary },
+    filterChipTextActive: { color: '#ffffff' },
+    list: { paddingHorizontal: 14, paddingBottom: 24, gap: 12 },
+    emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 6 },
+    emptyTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+    emptyText: { color: colors.mutedForeground, fontSize: 14 },
+    dealCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 16,
       gap: 10,
       overflow: 'hidden',
+      shadowColor: '#0F172A',
+      shadowOpacity: 0.05,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 2,
     },
     cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
     headerLeftCol: { flex: 1, flexShrink: 1 },
-    dealCode: { fontSize: 12, fontWeight: '700', color: colors.primary },
-    projectTitle: { fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 2, flexShrink: 1 },
-    clientName: { fontSize: 12, color: colors.mutedForeground, marginTop: 2, flexShrink: 1 },
-    valueCol: { alignItems: 'flex-end', gap: 4, flexShrink: 0 },
-    dealValue: { fontSize: 15, fontWeight: '700', color: colors.text },
-    paymentBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+    dealCode: { fontSize: 12, fontWeight: '800', color: colors.primary, letterSpacing: 0.4 },
+    projectTitle: { fontSize: 16, fontWeight: '700', color: colors.text, marginTop: 3, flexShrink: 1 },
+    clientName: { fontSize: 12.5, color: colors.mutedForeground, marginTop: 3, flexShrink: 1 },
+    valueCol: { alignItems: 'flex-end', gap: 5, flexShrink: 0 },
+    dealValue: { fontSize: 16, fontWeight: '800', color: colors.text },
+    paymentBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 },
     badgePaid: { backgroundColor: '#dcfce7' },
+    badgePaidText: { color: '#15803d' },
     badgePartial: { backgroundColor: '#fef3c7' },
+    badgePartialText: { color: '#b45309' },
     badgeUnpaid: { backgroundColor: '#fee2e2' },
-    paymentBadgeText: { fontSize: 10, fontWeight: '700', color: colors.text },
-    notesText: { fontSize: 12, color: colors.mutedForeground, fontStyle: 'italic', flexShrink: 1 },
+    badgeUnpaidText: { color: '#b91c1c' },
+    paymentBadgeText: { fontSize: 10, fontWeight: '800' },
+    notesText: {
+      fontSize: 12.5,
+      color: colors.textSecondary,
+      backgroundColor: colors.muted,
+      padding: 10,
+      borderRadius: 10,
+      fontStyle: 'italic',
+      flexShrink: 1,
+    },
     cardFooter: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -344,15 +511,23 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       gap: 8,
       borderTopWidth: 1,
       borderTopColor: colors.border,
-      paddingTop: 8,
+      paddingTop: 10,
     },
-    dateText: { fontSize: 11, color: colors.mutedForeground, flex: 1, flexShrink: 1 },
+    dateText: { fontSize: 12, color: colors.mutedForeground, flex: 1, flexShrink: 1 },
+    footerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
     completeBtn: {
       backgroundColor: colors.primary,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 9,
     },
-    completeBtnText: { color: '#ffffff', fontSize: 12, fontWeight: '600' },
+    completeBtnText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+    deleteBtn: {
+      backgroundColor: colors.error + '16',
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 9,
+    },
+    deleteBtnText: { color: colors.error, fontSize: 12, fontWeight: '700' },
   });
 }

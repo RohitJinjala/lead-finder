@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { makeWebDedupeKey, type SourceResult, withRetry, formatHtmlToReadableText, isRecentDate } from '@lead-finder/shared';
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
+import { enrichLeadContacts } from '../enrichment.js';
 
 const USER_AGENT = 'LeadFinder/1.0 (personal tool; contact via GitHub)';
 const TIMEOUT_MS = 15_000;
@@ -78,6 +79,12 @@ export async function fetchRemoteOK(
         continue;
       }
 
+      const enriched = await enrichLeadContacts({
+        title,
+        body,
+        rawHtml: job.description,
+      });
+
       const { error } = await supabase.from('leads').insert({
         module: 'web',
         source: 'remoteok',
@@ -87,6 +94,9 @@ export async function fetchRemoteOK(
         body,
         posted_at: job.date ? new Date(job.date).toISOString() : null,
         tags: job.tags ?? [],
+        phone: enriched.phone,
+        whatsapp_url: enriched.whatsappUrl,
+        social_links: enriched.socialLinks,
         status: 'new',
         scored: false,
       });
