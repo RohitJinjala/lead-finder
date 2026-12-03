@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
+import { navigateBackSafely } from '../../src/utils/navigation';
 
 export default function AboutScreen() {
   const { colors } = useTheme();
@@ -30,7 +31,7 @@ export default function AboutScreen() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => navigateBackSafely(router)}
           style={styles.backButton}
           accessibilityRole="button"
           accessibilityLabel="Back to settings"

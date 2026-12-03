@@ -12,6 +12,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
 import { supabase } from '../../src/lib/supabase';
+import { navigateBackSafely } from '../../src/utils/navigation';
 
 interface UserSettings {
   id: string;
@@ -156,7 +157,7 @@ export default function ModulesScreen() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => navigateBackSafely(router)}
           style={styles.backButton}
           accessibilityRole="button"
           accessibilityLabel="Back to settings"
