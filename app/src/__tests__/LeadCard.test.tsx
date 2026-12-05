@@ -272,9 +272,22 @@ describe('LeadCard — Confirmation dialogs', () => {
     expect(onOpenDetail).toHaveBeenCalledWith(baseWebLead);
   });
 
-  it('renders OSM Map button for maps lead', () => {
-    renderWithTheme(<LeadCard lead={baseMapsLead} onRefresh={jest.fn()} />);
+  it('renders OSM Map button for maps lead and shows Address and Social Media Links in detail modal', () => {
+    renderWithTheme(
+      <LeadCard
+        lead={{
+          ...baseMapsLead,
+          social_links: { instagram: 'https://www.instagram.com/apexdental' },
+        }}
+        onRefresh={jest.fn()}
+      />
+    );
     expect(screen.getByLabelText('Open in OpenStreetMap')).toBeTruthy();
+
+    fireEvent.press(screen.getByLabelText('View details for 04-11-MAP-0001'));
+    expect(screen.getByLabelText('Business address field')).toBeTruthy();
+    expect(screen.getByLabelText('Social media links field')).toBeTruthy();
+    expect(screen.getByText(/https:\/\/www\.instagram\.com\/apexdental/)).toBeTruthy();
   });
 
   it('renders selectable checkbox when selectable prop is true', () => {

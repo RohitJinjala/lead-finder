@@ -73,8 +73,21 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
     .map((p) => p.trim())
     .filter(Boolean);
   const contacts = resolveLeadContacts(lead);
+  const resolvedAddress =
+    lead.address ||
+    [lead.city, lead.state, lead.country].filter(Boolean).join(', ') ||
+    null;
+  const mapLocationUrl =
+    lead.social_links?.google_maps ||
+    (lead.place_id
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lead.business_name ?? lead.title)}&query_place_id=${encodeURIComponent(lead.place_id)}`
+      : lead.lat != null && lead.lon != null
+        ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lon}`
+        : resolvedAddress
+          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lead.business_name ?? ''} ${resolvedAddress}`)}`
+          : null);
   const hasAnyContacts =
-    Boolean(contacts.email || contacts.phone || contacts.whatsappUrl || contacts.website) ||
+    Boolean(resolvedAddress || contacts.email || contacts.phone || contacts.whatsappUrl || contacts.website) ||
     contacts.socialItems.length > 0;
   const scoreColor = getScoreBadgeColor(lead.score, colors);
 
@@ -266,27 +279,73 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
             </View>
           </View>
 
-          {/* Deep Extracted Contacts & Social Profiles */}
+          {/* Business Address, Contacts & Social Media Links */}
           {(hasAnyContacts || lead.module === 'maps') && (
             <View style={styles.sectionCard} accessibilityLabel="Contacts and social profiles">
-              <Text style={styles.sectionTitle}>Contacts & Social Profiles</Text>
-              {lead.business_name && <Text style={styles.bodyParagraph}>🏢 {lead.business_name}</Text>}
-              {lead.address && <Text style={styles.bodyParagraph}>🏠 {lead.address}</Text>}
+              <Text style={styles.sectionTitle}>Business Address, Contacts & Social Links</Text>
+              {lead.business_name && (
+                <View style={styles.fieldRow}>
+                  <Text style={styles.fieldLabel}>Business</Text>
+                  <Text style={styles.contactLine} selectable>
+                    🏢 {lead.business_name}
+                  </Text>
+                </View>
+              )}
+              {(resolvedAddress || lead.module === 'maps') && (
+                <View style={styles.fieldRow} accessibilityLabel="Business address field">
+                  <Text style={styles.fieldLabel}>Address</Text>
+                  <Text style={styles.contactLine} selectable>
+                    🏠 {resolvedAddress ?? 'Address not listed — open map to inspect'}
+                  </Text>
+                </View>
+              )}
               {contacts.email && (
-                <Text style={styles.contactLine} selectable>
-                  ✉️ {contacts.email}
-                </Text>
+                <View style={styles.fieldRow}>
+                  <Text style={styles.fieldLabel}>Email</Text>
+                  <Text style={styles.contactLine} selectable>
+                    ✉️ {contacts.email}
+                  </Text>
+                </View>
               )}
               {contacts.phone && (
-                <Text style={styles.contactLine} selectable>
-                  📞 {contacts.phone}
-                </Text>
+                <View style={styles.fieldRow}>
+                  <Text style={styles.fieldLabel}>Phone</Text>
+                  <Text style={styles.contactLine} selectable>
+                    📞 {contacts.phone}
+                  </Text>
+                </View>
               )}
               {contacts.website && (
-                <Text style={styles.contactLine} selectable>
-                  🌐 {contacts.website}
-                </Text>
+                <View style={styles.fieldRow}>
+                  <Text style={styles.fieldLabel}>Website / Link</Text>
+                  <Text style={styles.contactLine} selectable>
+                    🌐 {contacts.website}
+                  </Text>
+                </View>
               )}
+
+              <View style={styles.fieldRow} accessibilityLabel="Social media links field">
+                <Text style={styles.fieldLabel}>Social Media Links</Text>
+                {contacts.socialItems.length > 0 ? (
+                  contacts.socialItems.map((item) => (
+                    <TouchableOpacity
+                      key={`link-${item.key}`}
+                      onPress={() => openUrl(item.url)}
+                      accessibilityRole="link"
+                      accessibilityLabel={`${item.label}: ${item.url}`}
+                    >
+                      <Text style={styles.socialUrlText} selectable>
+                        🔗 {item.label}: {item.url}
+                      </Text>
+                    </TouchableOpacity>
+                  ))
+                ) : (
+                  <Text style={styles.metaSmall}>
+                    No direct social profile URL listed yet — use the quick search links below.
+                  </Text>
+                )}
+              </View>
+
               {lead.suggested_offer && (
                 <Text style={styles.bodyParagraph}>💡 Suggested Offer: {lead.suggested_offer}</Text>
               )}
@@ -332,6 +391,16 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
                     <Text style={[styles.socialChipText, { color: colors.text }]}>🌐 Website</Text>
                   </TouchableOpacity>
                 )}
+                {mapLocationUrl && (
+                  <TouchableOpacity
+                    style={[styles.socialChipBtn, { backgroundColor: '#0EA5E918' }]}
+                    onPress={() => openUrl(mapLocationUrl)}
+                    accessibilityRole="link"
+                    accessibilityLabel="Open location in Google Maps"
+                  >
+                    <Text style={[styles.socialChipText, { color: '#0284C7' }]}>📍 Open Map</Text>
+                  </TouchableOpacity>
+                )}
                 {contacts.socialItems.map((item) => (
                   <TouchableOpacity
                     key={item.key}
@@ -344,20 +413,54 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
                   </TouchableOpacity>
                 ))}
                 {lead.module === 'maps' && (
-                  <TouchableOpacity
-                    style={[styles.socialChipBtn, { backgroundColor: colors.primary }]}
-                    onPress={() =>
-                      openUrl(
-                        `https://www.google.com/search?q=${encodeURIComponent(
-                          `${lead.business_name ?? ''} ${lead.city ?? ''} official website`
-                        )}`
-                      )
-                    }
-                    accessibilityRole="link"
-                    accessibilityLabel="Verify business on Google"
-                  >
-                    <Text style={[styles.socialChipText, { color: '#ffffff' }]}>🔍 Verify on Google</Text>
-                  </TouchableOpacity>
+                  <>
+                    {!contacts.socialItems.some((s) => s.key === 'facebook') && (
+                      <TouchableOpacity
+                        style={[styles.socialChipBtn, { backgroundColor: colors.muted }]}
+                        onPress={() =>
+                          openUrl(
+                            `https://www.google.com/search?q=${encodeURIComponent(
+                              `${lead.business_name ?? ''} ${lead.city ?? ''} facebook`
+                            )}`
+                          )
+                        }
+                        accessibilityRole="link"
+                        accessibilityLabel="Search Facebook page"
+                      >
+                        <Text style={[styles.socialChipText, { color: colors.text }]}>🔍 FB Search</Text>
+                      </TouchableOpacity>
+                    )}
+                    {!contacts.socialItems.some((s) => s.key === 'instagram') && (
+                      <TouchableOpacity
+                        style={[styles.socialChipBtn, { backgroundColor: colors.muted }]}
+                        onPress={() =>
+                          openUrl(
+                            `https://www.google.com/search?q=${encodeURIComponent(
+                              `${lead.business_name ?? ''} ${lead.city ?? ''} instagram`
+                            )}`
+                          )
+                        }
+                        accessibilityRole="link"
+                        accessibilityLabel="Search Instagram profile"
+                      >
+                        <Text style={[styles.socialChipText, { color: colors.text }]}>🔍 IG Search</Text>
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                      style={[styles.socialChipBtn, { backgroundColor: colors.primary }]}
+                      onPress={() =>
+                        openUrl(
+                          `https://www.google.com/search?q=${encodeURIComponent(
+                            `${lead.business_name ?? ''} ${lead.city ?? ''} official website`
+                          )}`
+                        )
+                      }
+                      accessibilityRole="link"
+                      accessibilityLabel="Verify business on Google"
+                    >
+                      <Text style={[styles.socialChipText, { color: '#ffffff' }]}>🔍 Verify Website</Text>
+                    </TouchableOpacity>
+                  </>
                 )}
               </View>
             </View>
@@ -635,6 +738,27 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
     },
     sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     sectionTitle: { fontSize: 14, fontWeight: '800', color: colors.text, letterSpacing: 0.2 },
+    fieldRow: {
+      backgroundColor: colors.background,
+      padding: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 3,
+    },
+    fieldLabel: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.mutedForeground,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+    },
+    socialUrlText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.primary,
+      lineHeight: 19,
+    },
     bodyParagraph: { fontSize: 13.5, color: colors.textSecondary, lineHeight: 21 },
     contactLine: { fontSize: 13, fontWeight: '600', color: colors.text, lineHeight: 20 },
     socialChipBtn: {

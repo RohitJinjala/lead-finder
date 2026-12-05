@@ -16,8 +16,10 @@ const SOCIAL_LABELS: Record<string, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook',
   youtube: 'YouTube',
+  tiktok: 'TikTok',
   telegram: 'Telegram',
   discord: 'Discord',
+  google_maps: 'Google Maps',
 };
 
 /**

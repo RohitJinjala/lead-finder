@@ -470,14 +470,24 @@ export function LeadCard({
                 🕒 {approxTime} (approx.)
               </Text>
             )}
-            <Text style={styles.attributionText} accessibilityLabel="Found via OpenStreetMap">
-              Found via: OpenStreetMap
+            <Text
+              style={styles.attributionText}
+              accessibilityLabel={
+                lead.source === 'google_places'
+                  ? 'Found via Google Maps'
+                  : 'Found via OpenStreetMap'
+              }
+            >
+              Found via: {lead.source === 'google_places' ? 'Google Maps' : 'OpenStreetMap'}
             </Text>
           </View>
 
-          {lead.address && (
-            <Text style={styles.addressText} accessibilityLabel={`Address: ${lead.address}`}>
-              🏠 {lead.address}
+          {(lead.address || lead.city || lead.state) && (
+            <Text
+              style={styles.addressText}
+              accessibilityLabel={`Address: ${lead.address ?? [lead.city, lead.state, lead.country].filter(Boolean).join(', ')}`}
+            >
+              🏠 {lead.address ?? [lead.city, lead.state, lead.country].filter(Boolean).join(', ')}
             </Text>
           )}
 

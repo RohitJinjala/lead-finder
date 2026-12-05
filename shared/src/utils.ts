@@ -155,6 +155,64 @@ export function makeMapsDedupeKey(osmType: string, osmId: string): string {
 }
 
 /**
+ * Generates a dedupe key for a Maps lead from its Google Places ID.
+ */
+export function makeGooglePlacesDedupeKey(placeId: string): string {
+  return `maps:gplaces:${placeId}`;
+}
+
+const SOCIAL_ONLY_HOSTS: Array<[string, string]> = [
+  ['facebook.com', 'facebook'],
+  ['fb.com', 'facebook'],
+  ['instagram.com', 'instagram'],
+  ['linktr.ee', 'website'],
+  ['bio.link', 'website'],
+  ['beacons.ai', 'website'],
+  ['wa.me', 'whatsapp'],
+  ['api.whatsapp.com', 'whatsapp'],
+  ['whatsapp.com', 'whatsapp'],
+  ['youtube.com', 'youtube'],
+  ['youtu.be', 'youtube'],
+  ['tiktok.com', 'tiktok'],
+  ['twitter.com', 'twitter'],
+  ['x.com', 'twitter'],
+  ['linkedin.com', 'linkedin'],
+  ['t.me', 'telegram'],
+];
+
+/**
+ * Classifies a business website URI into 'none', 'social_only', or 'has_website'.
+ * Social profiles & messaging links are treated as 'social_only' (still valid web-dev leads),
+ * while any real standalone domain returns 'has_website' so it can be filtered out.
+ */
+export function classifyBusinessWebsite(
+  rawUrl?: string | null
+): { status: 'none' | 'social_only' | 'has_website'; socialKey?: string; url?: string } {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return { status: 'none' };
+
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const host = new URL(normalized).hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    for (const [domain, key] of SOCIAL_ONLY_HOSTS) {
+      if (host === domain || host.endsWith(`.${domain}`)) {
+        return { status: 'social_only', socialKey: key, url: normalized };
+      }
+    }
+    return { status: 'has_website', url: normalized };
+  } catch {
+    // Fallback string check for bare handles or malformed URLs
+    const lower = trimmed.toLowerCase();
+    for (const [domain, key] of SOCIAL_ONLY_HOSTS) {
+      if (lower.includes(domain)) {
+        return { status: 'social_only', socialKey: key, url: trimmed };
+      }
+    }
+    return { status: 'has_website', url: trimmed };
+  }
+}
+
+/**
  * Formats a date as Asia/Kolkata date string YYYY-MM-DD.
  */
 export function toKolkataDateStr(date: Date = new Date()): string {

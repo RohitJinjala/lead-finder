@@ -47,6 +47,37 @@ serve(async (req) => {
         status = 'invalid';
         message = String(e);
       }
+    } else if (test_type === 'google_places' || name.toUpperCase().includes('GOOGLE_PLACES')) {
+      // Test Google Places API (New)
+      try {
+        const gpRes = await fetch('https://places.googleapis.com/v1/places:searchText', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': secretVal,
+            'X-Goog-FieldMask': 'places.id',
+          },
+          body: JSON.stringify({
+            textQuery: 'plumber in Austin TX',
+            maxResultCount: 1,
+          }),
+        });
+        if (gpRes.status === 401 || gpRes.status === 403) {
+          status = 'invalid';
+          message = `HTTP ${gpRes.status}: Invalid or unauthorized Places API key`;
+        } else if (gpRes.status === 429) {
+          status = 'rate_limited';
+          message = 'HTTP 429: Quota exceeded';
+        } else if (!gpRes.ok) {
+          status = 'invalid';
+          message = `HTTP ${gpRes.status}: Places API check failed`;
+        } else {
+          message = 'Google Places API key verified';
+        }
+      } catch (e) {
+        status = 'invalid';
+        message = String(e);
+      }
     } else if (test_type === 'ai_model' && base_url && model_id) {
       // Test OpenAI-compatible endpoint with tiny 1-token prompt
       try {

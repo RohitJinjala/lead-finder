@@ -1,6 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { makeMapsDedupeKey, type SourceResult, sleep } from '@lead-finder/shared';
+import {
+  classifyBusinessWebsite,
+  makeMapsDedupeKey,
+  mergeSocialLinks,
+  type SourceResult,
+  sleep,
+} from '@lead-finder/shared';
 import { getExistingDedupeKeys } from '../deduper.js';
+import { verifyBusinessViaGooglePlaces } from './google-places.js';
 
 const USER_AGENT = 'LeadFinder/1.0 (personal tool; contact via GitHub)';
 const TIMEOUT_MS = 45_000;
@@ -44,7 +51,15 @@ interface OverpassResponse {
 }
 
 export function hasNoWebsite(tags: Record<string, string>): 'none' | 'social_only' | null {
-  const website = tags['website'] ?? tags['contact:website'] ?? '';
+  const website =
+    tags['website'] ??
+    tags['contact:website'] ??
+    tags['url'] ??
+    tags['contact:url'] ??
+    tags['brand:website'] ??
+    tags['homepage'] ??
+    tags['official_website'] ??
+    '';
   const facebook = tags['contact:facebook'] ?? tags['facebook'] ?? '';
   const instagram = tags['contact:instagram'] ?? tags['instagram'] ?? '';
 
@@ -53,10 +68,9 @@ export function hasNoWebsite(tags: Record<string, string>): 'none' | 'social_onl
     return 'none';
   }
 
-  if (website.includes('facebook.com') || website.includes('instagram.com')) {
-    return 'social_only';
-  }
-
+  const classified = classifyBusinessWebsite(website);
+  if (classified.status === 'social_only') return 'social_only';
+  if (classified.status === 'none') return 'none';
   return null;
 }
 
@@ -101,7 +115,8 @@ export function inferNiche(tags: Record<string, string>): string {
 
 export async function fetchOverpass(
   supabase: SupabaseClient,
-  _approvedPlanId: string
+  _approvedPlanId: string,
+  googlePlacesApiKey?: string | null
 ): Promise<SourceResult> {
   const result: SourceResult = {
     source: 'overpass',
@@ -263,15 +278,44 @@ out center tags 200;
       }
 
       const tags = el.tags ?? {};
-      const websiteStatus = hasNoWebsite(tags);
+      let websiteStatus = hasNoWebsite(tags);
       if (!websiteStatus) continue;
 
-      const phone = extractPhone(tags);
-      const socialLinks = extractSocialLinks(tags);
+      let phone = extractPhone(tags);
+      let socialLinks = extractSocialLinks(tags);
       const niche = inferNiche(tags);
       const lat = el.lat ?? el.center?.lat;
       const lon = el.lon ?? el.center?.lon;
       const name = tags['name'] ?? '';
+      let address =
+        [tags['addr:housenumber'], tags['addr:street'], tags['addr:city'], tags['addr:state']]
+          .filter(Boolean)
+          .join(', ') || null;
+      let placeId: string | null = null;
+      let ratingSummary: string | null = null;
+
+      if (googlePlacesApiKey) {
+        const verification = await verifyBusinessViaGooglePlaces(
+          googlePlacesApiKey,
+          name,
+          tags['addr:city'] ?? cities[0] ?? areaName
+        );
+        if (!verification.eligible) {
+          result.skipped_filter++;
+          continue;
+        }
+        if (verification.websiteStatus) websiteStatus = verification.websiteStatus;
+        if (verification.formattedAddress) address = verification.formattedAddress;
+        if (!phone && verification.phone) phone = verification.phone;
+        if (verification.placeId) placeId = verification.placeId;
+        if (verification.ratingSummary) ratingSummary = verification.ratingSummary;
+        if (verification.socialLinks) {
+          socialLinks = mergeSocialLinks(socialLinks, verification.socialLinks);
+        }
+        if (verification.googleMapsUri) {
+          socialLinks = mergeSocialLinks(socialLinks, { google_maps: verification.googleMapsUri });
+        }
+      }
 
       const whatsappUrl = phone
         ? `https://wa.me/${phone.replace(/[^0-9]/g, '')}`
@@ -280,9 +324,11 @@ out center tags 200;
       const body = [
         `Business: ${name}`,
         `Niche: ${niche}`,
+        address ? `Address: ${address}` : '',
         tags['addr:city'] ? `City: ${tags['addr:city']}` : '',
         tags['addr:state'] ? `State: ${tags['addr:state']}` : '',
         phone ? `Phone: ${phone}` : '',
+        ratingSummary ?? '',
         websiteStatus === 'social_only' ? 'Only has social media presence' : 'No online presence found',
       ].filter(Boolean).join('\n').slice(0, BODY_MAX);
 
@@ -300,13 +346,14 @@ out center tags 200;
         niche,
         city: tags['addr:city'] ?? cities[0] ?? areaName,
         state: tags['addr:state'] ?? null,
-        address: [tags['addr:housenumber'], tags['addr:street'], tags['addr:city']].filter(Boolean).join(', ') || null,
+        address,
         phone,
         whatsapp_url: whatsappUrl,
         website_status: websiteStatus,
         social_links: Object.keys(socialLinks).length > 0 ? socialLinks : null,
         osm_type: el.type,
         osm_id: String(el.id),
+        place_id: placeId,
         lat: lat ?? null,
         lon: lon ?? null,
         country: countries[0] ?? null,

@@ -35,6 +35,9 @@ export default function SecretsScreen() {
   const [secretModule, setSecretModule] = useState<'web' | 'maps' | 'both'>('web');
   const [showAddForm, setShowAddForm] = useState(false);
 
+  // Google Maps (Places API)
+  const [googlePlacesKey, setGooglePlacesKey] = useState('');
+
   // Telegram Specific
   const [telegramBotToken, setTelegramBotToken] = useState('');
   const [telegramChatId, setTelegramChatId] = useState('');
@@ -177,10 +180,11 @@ export default function SecretsScreen() {
     setLoading(true);
     try {
       const isTg = secret.name.includes('TELEGRAM');
+      const isPlaces = secret.name.includes('GOOGLE_PLACES');
       const { data, error } = await supabase.functions.invoke('test-secret', {
         body: {
           name: secret.name,
-          test_type: isTg ? 'telegram' : 'ai_model',
+          test_type: isTg ? 'telegram' : isPlaces ? 'google_places' : 'ai_model',
         },
       });
 
@@ -190,6 +194,48 @@ export default function SecretsScreen() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Test request failed';
       Alert.alert('Test Error', msg);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveGooglePlacesKey() {
+    const cleanKey = googlePlacesKey.trim();
+    if (!cleanKey) {
+      showToast('Paste your Google Places API key first.', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { error: saveErr } = await supabase.functions.invoke('save-secret', {
+        body: {
+          name: 'GOOGLE_PLACES_API_KEY',
+          value: cleanKey,
+          kind: 'api_key',
+          module: 'maps',
+        },
+      });
+      if (saveErr) throw saveErr;
+
+      const { data, error: testErr } = await supabase.functions.invoke('test-secret', {
+        body: {
+          name: 'GOOGLE_PLACES_API_KEY',
+          test_type: 'google_places',
+        },
+      });
+      if (testErr) throw testErr;
+
+      setGooglePlacesKey('');
+      await fetchSecrets();
+      const ok = data?.status === 'valid';
+      showToast(
+        ok ? 'Google Maps API key saved & verified!' : `Saved, test status: ${data?.status ?? 'invalid'} (${data?.message ?? ''})`,
+        ok ? 'success' : 'error'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to save Google Places API key';
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -476,6 +522,39 @@ export default function SecretsScreen() {
               </View>
             ))
         )}
+      </View>
+
+      {/* Google Maps (Places API) Section */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Google Maps Verification (Places API)</Text>
+        <Text style={styles.hintText}>
+          Add an official Google Cloud Places API (New) key so the Maps collector checks businesses directly on Google Maps and automatically filters out companies that already have a website.
+        </Text>
+        <Text style={styles.formLabel}>
+          Google Places API Key{' '}
+          {secrets.some((s) => s.name === 'GOOGLE_PLACES_API_KEY')
+            ? `(Saved: ${secrets.find((s) => s.name === 'GOOGLE_PLACES_API_KEY')?.masked_preview})`
+            : '(Not set — falling back to OpenStreetMap)'}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={googlePlacesKey}
+          onChangeText={setGooglePlacesKey}
+          placeholder="Paste Google Places API key (AIza...)"
+          placeholderTextColor={colors.mutedForeground}
+          secureTextEntry
+          autoCapitalize="none"
+          accessibilityLabel="Google Places API Key"
+        />
+        <TouchableOpacity
+          style={styles.saveButton}
+          onPress={() => void handleSaveGooglePlacesKey()}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Save and Test Google Maps Key"
+        >
+          <Text style={styles.saveButtonText}>Save &amp; Test Google Maps Key</Text>
+        </TouchableOpacity>
       </View>
 
       {/* Telegram Alerts Section */}
