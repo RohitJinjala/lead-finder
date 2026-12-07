@@ -216,7 +216,7 @@ export async function fetchRedditRSS(
       }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      await sleep(500);
+      await sleep(150);
     }
   }
 

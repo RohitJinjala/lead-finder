@@ -7,6 +7,11 @@ import { fetchRemoteOK } from '../sources/remoteok.js';
 import { fetchWeWorkRemotely } from '../sources/weworkremotely.js';
 import { fetchRemotive } from '../sources/remotive.js';
 import { fetchProductHunt } from '../sources/producthunt.js';
+import { fetchMastodonSocial } from '../sources/mastodon.js';
+import { fetchDevTo } from '../sources/devto.js';
+import { fetchGitHubBounties } from '../sources/github-bounties.js';
+import { fetchJobicy } from '../sources/jobicy.js';
+import { fetchWorkingNomads } from '../sources/workingnomads.js';
 
 interface ModuleResult {
   found: number;
@@ -65,13 +70,40 @@ export async function runWebModule(
     sources.push(() =>
       fetchRedditRSS(
         supabase,
-        planData?.subreddits ?? ['forhire', 'freelance', 'hireaprogrammer', 'DesignJobs', 'smallbusiness', 'entrepreneur'],
+        planData?.subreddits ?? [
+          'forhire',
+          'freelance',
+          'hireaprogrammer',
+          'DesignJobs',
+          'smallbusiness',
+          'entrepreneur',
+          'startups',
+          'SaaS',
+        ],
         filterPlan
       )
     );
   }
   if (isSourceEnabled('hackernews')) {
     sources.push(() => fetchHackerNews(supabase, filterPlan));
+  }
+  if (isSourceEnabled('mastodon')) {
+    sources.push(() => fetchMastodonSocial(supabase, filterPlan));
+  }
+  if (isSourceEnabled('devto')) {
+    sources.push(() => fetchDevTo(supabase, filterPlan));
+  }
+  if (isSourceEnabled('github_bounties')) {
+    sources.push(() => fetchGitHubBounties(supabase, filterPlan));
+  }
+  if (isSourceEnabled('producthunt')) {
+    sources.push(() => fetchProductHunt(supabase, filterPlan));
+  }
+  if (isSourceEnabled('jobicy')) {
+    sources.push(() => fetchJobicy(supabase, filterPlan));
+  }
+  if (isSourceEnabled('workingnomads')) {
+    sources.push(() => fetchWorkingNomads(supabase, filterPlan));
   }
   if (isSourceEnabled('remoteok')) {
     sources.push(() => fetchRemoteOK(supabase, filterPlan));
@@ -81,9 +113,6 @@ export async function runWebModule(
   }
   if (isSourceEnabled('remotive')) {
     sources.push(() => fetchRemotive(supabase, filterPlan));
-  }
-  if (isSourceEnabled('producthunt')) {
-    sources.push(() => fetchProductHunt(supabase, filterPlan));
   }
 
   for (const fetchFn of sources) {

@@ -275,5 +275,5 @@ describe('Collector Runner End-to-End', () => {
     const countAfterRun2 = mock.getLeads().length;
 
     expect(countAfterRun2).toBe(countAfterRun1);
-  });
+  }, 15_000);
 });

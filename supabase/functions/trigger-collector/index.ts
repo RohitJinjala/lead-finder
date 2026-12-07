@@ -27,11 +27,12 @@ serve(async (req) => {
     if (patErr || !patVal || typeof patVal !== 'string') {
       return new Response(
         JSON.stringify({
+          success: false,
           error: 'GITHUB_PAT not configured. Add a GitHub Personal Access Token (Actions: Read & Write) in Settings > Secrets.',
           code: 'MISSING_GITHUB_PAT',
         }),
         {
-          status: 400,
+          status: 200,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         }
       );
@@ -50,9 +51,13 @@ serve(async (req) => {
     const parts = repoSlug.split('/').filter(Boolean);
     if (parts.length !== 2) {
       return new Response(
-        JSON.stringify({ error: `Invalid GITHUB_REPO "${repoSlug}". Expected format: owner/repo.` }),
+        JSON.stringify({
+          success: false,
+          error: `Invalid GITHUB_REPO "${repoSlug}". Expected format: owner/repo.`,
+          code: 'INVALID_GITHUB_REPO',
+        }),
         {
-          status: 400,
+          status: 200,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         }
       );
@@ -82,9 +87,13 @@ serve(async (req) => {
         // ignore non-JSON body
       }
       return new Response(
-        JSON.stringify({ error: detail }),
+        JSON.stringify({
+          success: false,
+          error: detail,
+          code: ghRes.status === 401 || ghRes.status === 403 ? 'GITHUB_AUTH_FAILED' : 'GITHUB_API_ERROR',
+        }),
         {
-          status: ghRes.status === 401 || ghRes.status === 403 ? 403 : 502,
+          status: 200,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         }
       );

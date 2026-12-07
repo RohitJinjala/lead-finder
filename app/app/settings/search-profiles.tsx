@@ -41,17 +41,47 @@ const DEFAULT_WEB_PLAN: SearchPlanData = {
   name: 'Freelance Web & App Clients',
   keywords: ['react', 'node', 'next.js', 'react native', 'website', 'web app', 'mobile app', 'mvp'],
   exclusions: ['full-time', 'full time', 'w2', 'on-site', 'salary', 'wordpress', 'intern', 'unpaid', 'equity only'],
-  subreddits: ['forhire', 'freelance', 'hireaprogrammer', 'DesignJobs', 'smallbusiness', 'entrepreneur'],
+  subreddits: ['forhire', 'freelance', 'hireaprogrammer', 'DesignJobs', 'smallbusiness', 'entrepreneur', 'startups', 'SaaS'],
   countries: ['US', 'UK', 'CA', 'EU', 'AU'],
   sources: {
     reddit: true,
     hackernews: true,
+    mastodon: true,
+    devto: true,
+    github_bounties: true,
+    producthunt: true,
+    jobicy: true,
+    workingnomads: true,
     remoteok: true,
     weworkremotely: true,
     remotive: true,
-    producthunt: true,
   },
 };
+
+const SOURCE_LABELS: Record<string, string> = {
+  reddit: 'Reddit (r/forhire, freelance, smallbusiness, startups)',
+  hackernews: 'Hacker News (Ask HN & Hiring Comments)',
+  mastodon: 'Mastodon Social (#freelance, #hiring)',
+  devto: 'DEV Community (#hiring, #freelance, #startup)',
+  github_bounties: 'GitHub Public Paid / Bounty Issues',
+  producthunt: 'Product Hunt Launches',
+  jobicy: 'Jobicy Remote (Contract / Freelance)',
+  workingnomads: 'Working Nomads (Contract)',
+  remoteok: 'RemoteOK (Contract / Freelance)',
+  weworkremotely: 'WeWorkRemotely (Contract)',
+  remotive: 'Remotive (Contract / Freelance)',
+};
+
+function mergePlanWithDefaults(mod: 'web' | 'maps', incoming: Partial<SearchPlanData> | null | undefined): SearchPlanData {
+  const base = mod === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN;
+  return {
+    ...base,
+    ...(incoming ?? {}),
+    sources: mod === 'web'
+      ? { ...DEFAULT_WEB_PLAN.sources, ...(incoming?.sources ?? {}) }
+      : { ...(incoming?.sources ?? {}) },
+  };
+}
 
 const DEFAULT_MAPS_PLAN: SearchPlanData = {
   name: 'Local Business Web Audit',
@@ -110,10 +140,7 @@ export default function SearchProfilesScreen() {
         if (approvedRow) {
           setActivePlanVersion(approvedRow.approved ? approvedRow.version : null);
           setEditingPlanId(approvedRow.id);
-          setPlan({
-            ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
-            ...approvedRow.plan,
-          });
+          setPlan(mergePlanWithDefaults(selectedModule, approvedRow.plan));
         } else {
           setActivePlanVersion(null);
           setEditingPlanId(null);
@@ -296,10 +323,7 @@ export default function SearchProfilesScreen() {
       await syncActivePlanPointer(target.id, target.profile_id);
       setActivePlanVersion(target.version);
       setEditingPlanId(target.id);
-      setPlan({
-        ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
-        ...target.plan,
-      });
+      setPlan(mergePlanWithDefaults(selectedModule, target.plan));
       await fetchPlans();
       showToast({
         message: `Activated ${target.plan.name || `Plan v${target.version}`}`,
@@ -315,10 +339,7 @@ export default function SearchProfilesScreen() {
 
   function handleSelectPlanToEdit(target: SavedSearchPlanRow) {
     setEditingPlanId(target.id);
-    setPlan({
-      ...(selectedModule === 'web' ? DEFAULT_WEB_PLAN : DEFAULT_MAPS_PLAN),
-      ...target.plan,
-    });
+    setPlan(mergePlanWithDefaults(selectedModule, target.plan));
     showToast({
       message: `Loaded "${target.plan.name || `Plan v${target.version}`}" into editor`,
       type: 'info',
@@ -670,10 +691,10 @@ export default function SearchProfilesScreen() {
           </View>
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>5. Active Web Sources</Text>
+            <Text style={styles.sectionTitle}>5. Active Web &amp; Social Sources</Text>
             {Object.keys(plan.sources).map((src) => (
               <View key={src} style={styles.sourceToggleRow}>
-                <Text style={styles.sourceName}>{src.toUpperCase()}</Text>
+                <Text style={styles.sourceName}>{SOURCE_LABELS[src] ?? src.toUpperCase()}</Text>
                 <Switch
                   value={Boolean(plan.sources[src])}
                   onValueChange={() => toggleSource(src)}
@@ -863,7 +884,7 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
-    sourceName: { fontSize: 13.5, fontWeight: '700', color: colors.text },
+    sourceName: { flex: 1, paddingRight: 10, fontSize: 13.5, fontWeight: '700', color: colors.text },
     actionsFooter: { gap: 10, marginTop: 6, marginBottom: 24 },
     updateButton: {
       backgroundColor: colors.primary,

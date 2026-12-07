@@ -79,7 +79,15 @@ export function isFreelanceOpportunity(title: string, body: string): boolean {
   }
 
   const text = `${title}\n${body}`.toLowerCase();
-  if (text.includes('[for hire]') || text.includes('for hire -') || text.includes('available for hire')) {
+  if (
+    text.includes('[for hire]') ||
+    text.includes('for hire -') ||
+    text.includes('for hire:') ||
+    text.includes('available for hire') ||
+    text.includes('seeking work') ||
+    text.includes('available for freelance') ||
+    text.includes('open to freelance')
+  ) {
     return false;
   }
 

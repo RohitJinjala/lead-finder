@@ -14,8 +14,10 @@ const HN_API_BASE = 'https://hn.algolia.com/api/v1';
 
 export interface HNHit {
   objectID: string;
-  title: string;
-  story_text: string | null;
+  title?: string | null;
+  story_title?: string | null;
+  story_text?: string | null;
+  comment_text?: string | null;
   url: string | null;
   created_at: string;
   _tags: string[];
@@ -26,7 +28,7 @@ interface HNSearchResult {
   nbHits: number;
 }
 
-async function searchHN(query: string): Promise<HNHit[]> {
+async function searchHN(query: string, tags: 'ask_hn' | 'comment' = 'ask_hn'): Promise<HNHit[]> {
   return withRetry(async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -34,8 +36,8 @@ async function searchHN(query: string): Promise<HNHit[]> {
       const fourteenDaysAgoSec = Math.floor((Date.now() - 14 * 24 * 60 * 60 * 1000) / 1000);
       const params = new URLSearchParams({
         query,
-        tags: 'ask_hn',
-        hitsPerPage: '100',
+        tags,
+        hitsPerPage: '60',
         numericFilters: `created_at_i>${fourteenDaysAgoSec}`,
       });
       const response = await fetch(`${HN_API_BASE}/search_by_date?${params}`, {
@@ -66,11 +68,16 @@ export async function fetchHackerNews(
   };
 
   try {
-    const queries = ['seeking freelancer', 'freelance developer', 'need a website', 'looking for developer'];
+    const askQueries = ['seeking freelancer', 'freelance developer', 'need a website', 'looking for developer'];
+    const commentQueries = ['seeking freelancer', 'freelance contract', 'need a website'];
     const allHits: HNHit[] = [];
 
-    for (const query of queries) {
-      const hits = await searchHN(query);
+    for (const query of askQueries) {
+      const hits = await searchHN(query, 'ask_hn');
+      allHits.push(...hits);
+    }
+    for (const query of commentQueries) {
+      const hits = await searchHN(query, 'comment');
       allHits.push(...hits);
     }
 
@@ -102,11 +109,14 @@ export async function fetchHackerNews(
         continue;
       }
 
-      const body = formatHtmlToReadableText(hit.story_text ?? '').slice(0, BODY_MAX);
-      const title = formatHtmlToReadableText(hit.title ?? '');
+      const rawHtml = hit.comment_text ?? hit.story_text ?? '';
+      const body = formatHtmlToReadableText(rawHtml).slice(0, BODY_MAX);
+      const title = formatHtmlToReadableText(
+        hit.title ?? (hit.story_title ? `${hit.story_title}: ${body.slice(0, 90)}` : body.slice(0, 90))
+      );
       const sourceUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
 
-      if (!passesKeywordFilter(title, body, filterPlan)) {
+      if (!title || !passesKeywordFilter(title, body, filterPlan)) {
         result.skipped_filter++;
         continue;
       }
@@ -114,7 +124,7 @@ export async function fetchHackerNews(
       const enriched = await enrichLeadContacts({
         title,
         body,
-        rawHtml: hit.story_text,
+        rawHtml,
         candidateUrls: hit.url ? [hit.url] : [],
       });
 

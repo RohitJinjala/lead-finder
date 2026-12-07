@@ -6,7 +6,6 @@ import { useToast } from '../../src/hooks/useToast';
 import { useLeads, type LeadFilters } from '../../src/hooks/useLeads';
 import { LeadCard } from '../../src/components/LeadCard';
 import { LeadDetailModal } from '../../src/components/LeadDetailModal';
-import { PlatformsFinderModal } from '../../src/components/PlatformsFinderModal';
 import { triggerCollectorNow } from '../../src/utils/triggerCollector';
 import type { Lead, LeadModule } from '../../src/types/lead';
 import { supabase } from '../../src/lib/supabase';
@@ -24,7 +23,6 @@ export default function LeadsScreen() {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
-  const [platformsModalOpen, setPlatformsModalOpen] = useState(false);
   const [collectingNow, setCollectingNow] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -317,26 +315,16 @@ export default function LeadsScreen() {
           ))}
         </View>
 
-        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-          <TouchableOpacity
-            style={styles.selectToggleBtn}
-            onPress={() => setPlatformsModalOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Search Facebook and external platforms"
-          >
-            <Text style={styles.selectToggleText}>🌐 Platforms</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.selectToggleBtn, selectMode && styles.selectToggleBtnActive]}
-            onPress={toggleSelectMode}
-            accessibilityRole="button"
-            accessibilityLabel={selectMode ? 'Cancel selection' : 'Select multiple leads'}
-          >
-            <Text style={[styles.selectToggleText, selectMode && styles.selectToggleTextActive]}>
-              {selectMode ? 'Done' : 'Select'}
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          style={[styles.selectToggleBtn, selectMode && styles.selectToggleBtnActive]}
+          onPress={toggleSelectMode}
+          accessibilityRole="button"
+          accessibilityLabel={selectMode ? 'Cancel selection' : 'Select multiple leads'}
+        >
+          <Text style={[styles.selectToggleText, selectMode && styles.selectToggleTextActive]}>
+            {selectMode ? 'Done' : 'Select'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Bulk actions bar when in select mode */}
@@ -497,11 +485,6 @@ export default function LeadsScreen() {
         onClose={() => setActiveLead(null)}
         onRefresh={silentRefresh}
         onMutateLead={handleLeadMutation}
-      />
-
-      <PlatformsFinderModal
-        visible={platformsModalOpen}
-        onClose={() => setPlatformsModalOpen(false)}
       />
     </View>
   );

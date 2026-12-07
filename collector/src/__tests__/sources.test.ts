@@ -5,6 +5,11 @@ import { fileURLToPath } from 'url';
 import { parseRedditRSS, normalizeSubreddits } from '../sources/reddit.js';
 import { parseRSSItems as parseWWRItems } from '../sources/weworkremotely.js';
 import { parseProductHuntAtom } from '../sources/producthunt.js';
+import { parseMastodonStatuses } from '../sources/mastodon.js';
+import { parseDevToArticles } from '../sources/devto.js';
+import { parseGitHubIssues } from '../sources/github-bounties.js';
+import { parseJobicyJobs } from '../sources/jobicy.js';
+import { parseWorkingNomadsJobs } from '../sources/workingnomads.js';
 import { makeWebDedupeKey } from '@lead-finder/shared';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -122,6 +127,52 @@ describe('Source Parsers and Normalization', () => {
       expect(entries[0]?.title).toBe('RoofFlow — CRM for roofing contractors');
       expect(entries[0]?.link).toBe('https://www.producthunt.com/posts/roofflow');
       expect(entries[0]?.description).toContain('React developer');
+    });
+  });
+
+  describe('Mastodon, Dev.to, GitHub, Jobicy, Working Nomads parsers', () => {
+    it('parses Mastodon social hiring posts cleanly', () => {
+      const items = parseMastodonStatuses([
+        {
+          id: '100',
+          url: 'https://mastodon.social/@founder/100',
+          content: '<p>Need a freelance React developer for our landing page redesign #hiring</p>',
+          created_at: '2026-12-07T10:00:00Z',
+          account: { acct: 'founder', display_name: 'Alice', url: 'https://mastodon.social/@founder' },
+          tags: [{ name: 'hiring' }],
+        },
+      ]);
+      expect(items).toHaveLength(1);
+      expect(items[0]?.title).toContain('[Social] Alice');
+      expect(items[0]?.body).toContain('freelance React developer');
+    });
+
+    it('parses Dev.to, GitHub issues, Jobicy (filtering full-time), and Working Nomads cleanly', () => {
+      const devto = parseDevToArticles([
+        { id: 1, title: 'Seeking freelance Next.js dev', url: 'https://dev.to/a/1', description: 'Short contract' },
+      ]);
+      expect(devto).toHaveLength(1);
+
+      const gh = parseGitHubIssues([
+        { html_url: 'https://github.com/org/repo/issues/1', title: '[Bounty] Build React widget ($500)', created_at: '2026-12-07T09:00:00Z' },
+      ]);
+      expect(gh).toHaveLength(1);
+
+      const jobicy = parseJobicyJobs(
+        [
+          { id: 1, url: 'https://jobicy.com/1', jobTitle: 'Full-Time Staff Eng', jobType: ['Full-Time'] },
+          { id: 2, url: 'https://jobicy.com/2', jobTitle: 'Freelance React Contractor', jobType: ['Contract'] },
+        ],
+        true
+      );
+      expect(jobicy).toHaveLength(1);
+      expect(jobicy[0]?.title).toBe('Freelance React Contractor');
+
+      const wn = parseWorkingNomadsJobs([
+        { url: 'https://www.workingnomads.com/jobs/1', title: 'Contract UI Engineer', tags: 'react,contract' },
+      ]);
+      expect(wn).toHaveLength(1);
+      expect(wn[0]?.tags).toEqual(['react', 'contract']);
     });
   });
 });
