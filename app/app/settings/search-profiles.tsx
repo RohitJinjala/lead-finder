@@ -41,7 +41,7 @@ const DEFAULT_WEB_PLAN: SearchPlanData = {
   name: 'Freelance Web & App Clients',
   keywords: ['react', 'node', 'next.js', 'react native', 'website', 'web app', 'mobile app', 'mvp'],
   exclusions: ['full-time', 'full time', 'w2', 'on-site', 'salary', 'wordpress', 'intern', 'unpaid', 'equity only'],
-  subreddits: ['forhire', 'freelance_forhire', 'hireaprogrammer', 'smallbusiness', 'entrepreneur'],
+  subreddits: ['forhire', 'freelance', 'hireaprogrammer', 'DesignJobs', 'smallbusiness', 'entrepreneur'],
   countries: ['US', 'UK', 'CA', 'EU', 'AU'],
   sources: {
     reddit: true,
@@ -49,6 +49,7 @@ const DEFAULT_WEB_PLAN: SearchPlanData = {
     remoteok: true,
     weworkremotely: true,
     remotive: true,
+    producthunt: true,
   },
 };
 

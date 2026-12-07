@@ -63,5 +63,21 @@ describe('passesKeywordFilter', () => {
       freelanceOnly: true,
     })).toBe(true);
   });
+
+  it('drops regular job-board postings without explicit freelance/contract signals when requireFreelanceSignal is true', () => {
+    expect(passesKeywordFilter('Senior React Engineer at SaaS Co', 'Build React dashboards and UI components with our team.', {
+      keywords: ['react'],
+      exclusions: [],
+      freelanceOnly: true,
+      requireFreelanceSignal: true,
+    })).toBe(false);
+
+    expect(passesKeywordFilter('Contract React Native Developer', '6-week freelance MVP build', {
+      keywords: ['react'],
+      exclusions: [],
+      freelanceOnly: true,
+      requireFreelanceSignal: true,
+    })).toBe(true);
+  });
 });
 

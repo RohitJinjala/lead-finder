@@ -158,9 +158,53 @@ export function useLeads(filters: LeadFilters = {}) {
     }
   }, [buildQuery, hasMore, loadingMore]);
 
+  const silentRefresh = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const targetEnd = Math.max(LEADS_PAGE_SIZE - 1, offsetRef.current - 1);
+      const { data, error: dbError } = await buildQuery(0, targetEnd);
+      if (dbError) throw new Error(dbError.message);
+
+      const rows = (data ?? []) as Lead[];
+      setLeads(rows);
+      offsetRef.current = rows.length;
+      setHasMore(rows.length > targetEnd);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh leads');
+    } finally {
+      inFlightRef.current = false;
+    }
+  }, [buildQuery]);
+
+  const removeLeads = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setLeads((prev) => {
+      const next = prev.filter((item) => !idSet.has(item.id));
+      offsetRef.current = next.length;
+      return next;
+    });
+  }, []);
+
+  const updateLead = useCallback((id: string, patch: Partial<Lead>) => {
+    setLeads((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  }, []);
+
   useEffect(() => {
     void fetchLeads();
   }, [fetchLeads]);
 
-  return { leads, loading, loadingMore, hasMore, error, refetch: fetchLeads, loadMore };
+  return {
+    leads,
+    loading,
+    loadingMore,
+    hasMore,
+    error,
+    refetch: fetchLeads,
+    silentRefresh,
+    loadMore,
+    removeLeads,
+    updateLead,
+  };
 }

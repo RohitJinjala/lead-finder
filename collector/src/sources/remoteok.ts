@@ -73,8 +73,13 @@ export async function fetchRemoteOK(
 
       const body = formatHtmlToReadableText(job.description ?? '').slice(0, BODY_MAX);
       const title = formatHtmlToReadableText(job.position ?? '');
+      const jobBoardPlan: FilterPlan = {
+        ...filterPlan,
+        requireFreelanceSignal: filterPlan.freelanceOnly !== false,
+      };
+      const tagSummary = (job.tags ?? []).join(' ');
 
-      if (!passesKeywordFilter(title, body, filterPlan)) {
+      if (!passesKeywordFilter(title, `${body}\n${tagSummary}`, jobBoardPlan)) {
         result.skipped_filter++;
         continue;
       }

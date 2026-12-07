@@ -106,7 +106,11 @@ export async function fetchWeWorkRemotely(
           continue;
         }
 
-        if (!passesKeywordFilter(item.title, item.description, filterPlan)) {
+        const jobBoardPlan: FilterPlan = {
+          ...filterPlan,
+          requireFreelanceSignal: filterPlan.freelanceOnly !== false,
+        };
+        if (!passesKeywordFilter(item.title, item.description, jobBoardPlan)) {
           result.skipped_filter++;
           continue;
         }

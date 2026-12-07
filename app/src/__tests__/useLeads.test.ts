@@ -116,4 +116,32 @@ describe('useLeads server-side pagination', () => {
     expect(hookRef.current?.leads).toHaveLength(25);
     expect(hookRef.current?.hasMore).toBe(false);
   });
+
+  it('removes and updates leads in place without resetting pagination', async () => {
+    mockRange.mockResolvedValueOnce({ data: makePage(1, 20), error: null });
+
+    const hookRef: { current: ReturnType<typeof useLeads> | null } = { current: null };
+    function Harness() {
+      hookRef.current = useLeads();
+      return null;
+    }
+
+    render(React.createElement(Harness));
+
+    await waitFor(() => {
+      expect(hookRef.current?.loading).toBe(false);
+    });
+
+    act(() => {
+      hookRef.current?.updateLead('lead-7', { notes: 'Updated note' });
+    });
+    expect(hookRef.current?.leads[6]?.notes).toBe('Updated note');
+
+    act(() => {
+      hookRef.current?.removeLeads(['lead-7']);
+    });
+    expect(hookRef.current?.leads).toHaveLength(19);
+    expect(hookRef.current?.leads.find((l) => l.id === 'lead-7')).toBeUndefined();
+    expect(mockRange).toHaveBeenCalledTimes(1);
+  });
 });

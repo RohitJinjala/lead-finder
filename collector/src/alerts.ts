@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSecret } from './secrets.js';
 import type { CollectorSettings } from './settings.js';
 
+export const MAX_ALERT_LEAD_AGE_HOURS = 24;
+
 interface LeadForAlert {
   lead_code: string;
   title: string;
@@ -9,6 +11,15 @@ interface LeadForAlert {
   country: string | null;
   source: string;
   source_url: string;
+  found_at?: string | null;
+  module?: string | null;
+}
+
+export function isFreshForAlert(foundAt: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!foundAt) return false;
+  const parsed = Date.parse(foundAt);
+  if (!Number.isFinite(parsed)) return false;
+  return nowMs - parsed <= MAX_ALERT_LEAD_AGE_HOURS * 60 * 60 * 1000;
 }
 
 export async function sendAlerts(
@@ -36,16 +47,20 @@ export async function sendAlerts(
     return;
   }
 
-  // Fetch lead details
+  // Fetch fresh high-score lead details (never alert on old backlog leads)
+  const freshCutoffIso = new Date(Date.now() - MAX_ALERT_LEAD_AGE_HOURS * 60 * 60 * 1000).toISOString();
   const { data: leads, error } = await supabase
     .from('leads')
-    .select('lead_code, title, score, country, source, source_url')
+    .select('lead_code, title, score, country, source, source_url, found_at, module')
     .in('id', highScoreLeadIds)
-    .gte('score', settings.alertThreshold);
+    .is('deleted_at', null)
+    .gte('score', settings.alertThreshold)
+    .gte('found_at', freshCutoffIso);
 
   if (error || !leads || leads.length === 0) return;
 
   for (const lead of leads as LeadForAlert[]) {
+    if (!isFreshForAlert(lead.found_at)) continue;
     const message = buildAlertMessage(lead);
     await sendTelegramMessage(botToken, chatId, message);
   }
@@ -54,8 +69,10 @@ export async function sendAlerts(
 export function buildAlertMessage(lead: LeadForAlert): string {
   const score = lead.score ?? 0;
   const country = lead.country ?? 'Unknown';
+  const moduleLabel = lead.module === 'maps' ? 'Maps' : lead.module === 'web' ? 'Web' : '';
+  const prefix = moduleLabel ? `🎯 New ${moduleLabel} Lead:` : '🎯 New Lead:';
 
-  return `🎯 New Lead: ${lead.lead_code}\n` +
+  return `${prefix} ${lead.lead_code}\n` +
     `📋 ${lead.title.slice(0, 100)}\n` +
     `⭐ Score: ${score} | 🌍 ${country}\n` +
     `📡 Source: ${lead.source}\n` +

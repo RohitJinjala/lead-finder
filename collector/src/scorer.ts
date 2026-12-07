@@ -3,7 +3,7 @@ import { scoreWithChain, AllModelsFailedError, type RouterDependencies } from '@
 import type { ModelEntry } from '@lead-finder/shared';
 import { getSecret } from './secrets.js';
 import type { CollectorSettings } from './settings.js';
-import { sendModelExhaustionAlert } from './alerts.js';
+import { sendModelExhaustionAlert, isFreshForAlert } from './alerts.js';
 
 interface ScoringRunResult {
   scored: number;
@@ -28,7 +28,7 @@ export async function scoreUnscored(
   // Fetch unscored leads (newest first, up to cap)
   const { data: leads, error: leadsError } = await supabase
     .from('leads')
-    .select('id, module, source, source_url, title, body, search_profile_id')
+    .select('id, module, source, source_url, title, body, search_profile_id, found_at')
     .eq('scored', false)
     .is('deleted_at', null)
     .order('found_at', { ascending: false })
@@ -46,7 +46,7 @@ export async function scoreUnscored(
 
   console.log(`[scorer] Scoring ${leads.length} unscored leads...`);
 
-  for (const lead of leads as Array<{ id: string; module: string; source: string; source_url: string; title: string; body: string; search_profile_id: string | null }>) {
+  for (const lead of leads as Array<{ id: string; module: string; source: string; source_url: string; title: string; body: string; search_profile_id: string | null; found_at: string | null }>) {
     try {
       // Strictly load enabled model chain for this lead's module only (web vs maps kept separate)
       const { data: models } = await supabase
@@ -115,7 +115,7 @@ export async function scoreUnscored(
 
       result.scored++;
       result.modelsUsed[scoring.scored_by] = (result.modelsUsed[scoring.scored_by] ?? 0) + 1;
-      if (scoring.output.score >= settings.alertThreshold) {
+      if (scoring.output.score >= settings.alertThreshold && isFreshForAlert(lead.found_at)) {
         result.highScoreLeadIds.push(lead.id);
       }
     } catch (err) {

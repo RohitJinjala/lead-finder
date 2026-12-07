@@ -1,10 +1,13 @@
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, ActivityIndicator } from 'react-native';
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
+import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
 import { useToast } from '../../src/hooks/useToast';
 import { useLeads, type LeadFilters } from '../../src/hooks/useLeads';
 import { LeadCard } from '../../src/components/LeadCard';
 import { LeadDetailModal } from '../../src/components/LeadDetailModal';
+import { PlatformsFinderModal } from '../../src/components/PlatformsFinderModal';
+import { triggerCollectorNow } from '../../src/utils/triggerCollector';
 import type { Lead, LeadModule } from '../../src/types/lead';
 import { supabase } from '../../src/lib/supabase';
 
@@ -14,12 +17,15 @@ type ModuleFilter = LeadModule | 'both';
 export default function LeadsScreen() {
   const { colors } = useTheme();
   const { showToast } = useToast();
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>('all');
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('both');
   const [search, setSearch] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
+  const [platformsModalOpen, setPlatformsModalOpen] = useState(false);
+  const [collectingNow, setCollectingNow] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
   const filters: LeadFilters = {
@@ -28,7 +34,45 @@ export default function LeadsScreen() {
     search: search.trim() || undefined,
   };
 
-  const { leads, loading, loadingMore, hasMore, error, refetch, loadMore } = useLeads(filters);
+  const {
+    leads,
+    loading,
+    loadingMore,
+    hasMore,
+    error,
+    refetch,
+    silentRefresh,
+    loadMore,
+    removeLeads,
+    updateLead,
+  } = useLeads(filters);
+
+  const handleLeadMutation = useCallback(
+    (id: string, patch: Partial<Lead>) => {
+      const deleting = patch.deleted_at !== undefined && patch.deleted_at !== null;
+      const restoring = patch.deleted_at === null;
+
+      let stillVisible = true;
+      if (activeTab === 'trash') {
+        stillVisible = !restoring;
+      } else if (deleting) {
+        stillVisible = false;
+      } else if (activeTab === 'acceptable' && patch.status !== undefined) {
+        stillVisible = patch.status === 'acceptable';
+      } else if (activeTab === 'rejected' && patch.status !== undefined) {
+        stillVisible = patch.status === 'rejected';
+      }
+
+      if (!stillVisible) {
+        removeLeads([id]);
+        setActiveLead((prev) => (prev?.id === id ? null : prev));
+      } else {
+        updateLead(id, patch);
+        setActiveLead((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
+      }
+    },
+    [activeTab, removeLeads, updateLead]
+  );
 
   const styles = getStyles(colors);
 
@@ -68,6 +112,26 @@ export default function LeadsScreen() {
 
   function deselectAll() {
     setSelectedIds(new Set());
+  }
+
+  async function handleRunCollectorNow() {
+    if (collectingNow) return;
+    setCollectingNow(true);
+    try {
+      const res = await triggerCollectorNow();
+      if (res.ok) {
+        showToast({ message: res.message, type: 'success', durationMs: 4500 });
+      } else if (res.missingPat) {
+        Alert.alert('Setup Required', res.message, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Secrets', onPress: () => router.push('/settings/secrets') },
+        ]);
+      } else {
+        showToast({ message: res.message, type: 'error', durationMs: 4500 });
+      }
+    } finally {
+      setCollectingNow(false);
+    }
   }
 
   function showToastWithUndo(msg: string, undoFn: () => Promise<void>) {
@@ -111,13 +175,19 @@ export default function LeadsScreen() {
 
               setSelectedIds(new Set());
               setSelectMode(false);
-              void refetch();
+              if (activeTab === 'all') {
+                for (const id of targetIdsArray) {
+                  updateLead(id, { status: 'rejected' });
+                }
+              } else {
+                removeLeads(targetIdsArray);
+              }
 
               showToastWithUndo(`Rejected ${targetLeads.length} leads`, async () => {
                 for (const [id, prevStatus] of previousStatuses.entries()) {
                   await supabase.from('leads').update({ status: prevStatus }).eq('id', id);
                 }
-                void refetch();
+                void silentRefresh();
               });
             } finally {
               setBulkBusy(false);
@@ -156,13 +226,19 @@ export default function LeadsScreen() {
 
               setSelectedIds(new Set());
               setSelectMode(false);
-              void refetch();
+              if (activeTab === 'all' || activeTab === 'acceptable') {
+                for (const id of targetIdsArray) {
+                  updateLead(id, { status: 'acceptable' });
+                }
+              } else {
+                removeLeads(targetIdsArray);
+              }
 
               showToastWithUndo(`Accepted ${targetLeads.length} leads`, async () => {
                 for (const [id, prevStatus] of previousStatuses.entries()) {
                   await supabase.from('leads').update({ status: prevStatus }).eq('id', id);
                 }
-                void refetch();
+                void silentRefresh();
               });
             } finally {
               setBulkBusy(false);
@@ -205,11 +281,11 @@ export default function LeadsScreen() {
 
               setSelectedIds(new Set());
               setSelectMode(false);
-              void refetch();
+              removeLeads(targetIdsArray);
 
               showToastWithUndo(`Moved ${targetLeads.length} leads to Trash`, async () => {
                 await supabase.from('leads').update({ deleted_at: null }).in('id', targetIdsArray);
-                void refetch();
+                void silentRefresh();
               });
             } finally {
               setBulkBusy(false);
@@ -241,16 +317,26 @@ export default function LeadsScreen() {
           ))}
         </View>
 
-        <TouchableOpacity
-          style={[styles.selectToggleBtn, selectMode && styles.selectToggleBtnActive]}
-          onPress={toggleSelectMode}
-          accessibilityRole="button"
-          accessibilityLabel={selectMode ? 'Cancel selection' : 'Select multiple leads'}
-        >
-          <Text style={[styles.selectToggleText, selectMode && styles.selectToggleTextActive]}>
-            {selectMode ? 'Done' : 'Select'}
-          </Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+          <TouchableOpacity
+            style={styles.selectToggleBtn}
+            onPress={() => setPlatformsModalOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Search Facebook and external platforms"
+          >
+            <Text style={styles.selectToggleText}>🌐 Platforms</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.selectToggleBtn, selectMode && styles.selectToggleBtnActive]}
+            onPress={toggleSelectMode}
+            accessibilityRole="button"
+            accessibilityLabel={selectMode ? 'Cancel selection' : 'Select multiple leads'}
+          >
+            <Text style={[styles.selectToggleText, selectMode && styles.selectToggleTextActive]}>
+              {selectMode ? 'Done' : 'Select'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Bulk actions bar when in select mode */}
@@ -300,17 +386,32 @@ export default function LeadsScreen() {
         </View>
       )}
 
-      {/* Search box */}
-      <TextInput
-        style={styles.searchInput}
-        placeholder="Search by ID or keywords..."
-        placeholderTextColor={colors.mutedForeground}
-        value={search}
-        onChangeText={setSearch}
-        accessibilityLabel="Search leads"
-        returnKeyType="search"
-        clearButtonMode="while-editing"
-      />
+      {/* Search box + Manual Run Collector button */}
+      <View style={styles.searchRow}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search by ID or keywords..."
+          placeholderTextColor={colors.mutedForeground}
+          value={search}
+          onChangeText={setSearch}
+          accessibilityLabel="Search leads"
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+        />
+        <TouchableOpacity
+          style={[styles.runCollectorBtn, collectingNow && styles.btnDisabled]}
+          onPress={() => void handleRunCollectorNow()}
+          disabled={collectingNow}
+          accessibilityRole="button"
+          accessibilityLabel="Run collector manually"
+        >
+          {collectingNow ? (
+            <ActivityIndicator size="small" color="#ffffff" />
+          ) : (
+            <Text style={styles.runCollectorBtnText}>▶ Collect</Text>
+          )}
+        </TouchableOpacity>
+      </View>
 
       {/* Tabs */}
       <View style={styles.tabBar} accessibilityRole="tablist" accessibilityLabel="Lead status tabs">
@@ -356,7 +457,8 @@ export default function LeadsScreen() {
           renderItem={({ item }) => (
             <LeadCard
               lead={item}
-              onRefresh={refetch}
+              onRefresh={silentRefresh}
+              onMutateLead={handleLeadMutation}
               selectable={selectMode}
               selected={selectedIds.has(item.id)}
               onToggleSelect={() => toggleLeadSelection(item.id)}
@@ -393,7 +495,13 @@ export default function LeadsScreen() {
         lead={activeLead}
         visible={activeLead !== null}
         onClose={() => setActiveLead(null)}
-        onRefresh={refetch}
+        onRefresh={silentRefresh}
+        onMutateLead={handleLeadMutation}
+      />
+
+      <PlatformsFinderModal
+        visible={platformsModalOpen}
+        onClose={() => setPlatformsModalOpen(false)}
       />
     </View>
   );
@@ -538,9 +646,15 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       fontSize: 14,
       marginLeft: 12,
     },
-    searchInput: {
+    searchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
       marginHorizontal: 12,
       marginVertical: 10,
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
       paddingHorizontal: 14,
       paddingVertical: 10,
       borderRadius: 12,
@@ -554,6 +668,20 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
       shadowRadius: 4,
       shadowOffset: { width: 0, height: 1 },
       elevation: 1,
+    },
+    runCollectorBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 84,
+    },
+    runCollectorBtnText: {
+      color: '#ffffff',
+      fontSize: 13,
+      fontWeight: '700',
     },
     tabBar: {
       flexDirection: 'row',

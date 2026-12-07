@@ -5,9 +5,14 @@ import {
   StyleSheet,
   ScrollView,
   RefreshControl,
+  Alert,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
+import { useToast } from '../../src/hooks/useToast';
 import { supabase } from '../../src/lib/supabase';
+import { ActionButton } from '../../src/components/ActionButton';
+import { triggerCollectorNow } from '../../src/utils/triggerCollector';
 
 interface RunEntry {
   id: string;
@@ -32,8 +37,11 @@ interface RunEntry {
 
 export default function CollectorHealthScreen() {
   const { colors } = useTheme();
+  const { showToast } = useToast();
+  const router = useRouter();
   const [runs, setRuns] = useState<RunEntry[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [triggering, setTriggering] = useState(false);
   const [missingKeys, setMissingKeys] = useState<string[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -76,6 +84,25 @@ export default function CollectorHealthScreen() {
     }
   }
 
+  async function handleRunCollectorNow() {
+    setTriggering(true);
+    try {
+      const res = await triggerCollectorNow();
+      if (res.ok) {
+        showToast({ message: res.message, type: 'success', durationMs: 4500 });
+      } else if (res.missingPat) {
+        Alert.alert('Setup Required', res.message, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Secrets', onPress: () => router.push('/settings/secrets') },
+        ]);
+      } else {
+        showToast({ message: res.message, type: 'error', durationMs: 4500 });
+      }
+    } finally {
+      setTriggering(false);
+    }
+  }
+
   const styles = getStyles(colors);
   const latestRun = runs[0];
 
@@ -85,10 +112,24 @@ export default function CollectorHealthScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={fetchHealthData} />}
     >
-      <Text style={styles.screenTitle}>Collector Health & Runs</Text>
-      <Text style={styles.screenSubtitle}>
-        Automated collection runs every 30 minutes via GitHub Actions.
-      </Text>
+      <View style={styles.topRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.screenTitle}>Collector Health &amp; Runs</Text>
+          <Text style={styles.screenSubtitle}>
+            Runs every 30 min via GitHub Actions, or trigger manually below.
+          </Text>
+        </View>
+      </View>
+
+      <ActionButton
+        label="▶ Run Collector Now"
+        loading={triggering}
+        onPress={() => void handleRunCollectorNow()}
+        style={styles.runNowBtn}
+        textStyle={styles.runNowText}
+        accessibilityRole="button"
+        accessibilityLabel="Run Collector Now"
+      />
 
       {loadError && (
         <View style={styles.warningBanner}>
@@ -193,6 +234,16 @@ function getStyles(colors: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     content: { padding: 16, gap: 14 },
+    topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    runNowBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: 10,
+      paddingVertical: 12,
+      paddingHorizontal: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    runNowText: { color: '#ffffff', fontWeight: '700', fontSize: 14 },
     screenTitle: { fontSize: 22, fontWeight: '700', color: colors.text },
     screenSubtitle: { fontSize: 13, color: colors.mutedForeground },
     warningBanner: {

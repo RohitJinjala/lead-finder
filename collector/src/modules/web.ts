@@ -6,6 +6,7 @@ import { fetchHackerNews } from '../sources/hackernews.js';
 import { fetchRemoteOK } from '../sources/remoteok.js';
 import { fetchWeWorkRemotely } from '../sources/weworkremotely.js';
 import { fetchRemotive } from '../sources/remotive.js';
+import { fetchProductHunt } from '../sources/producthunt.js';
 
 interface ModuleResult {
   found: number;
@@ -64,7 +65,7 @@ export async function runWebModule(
     sources.push(() =>
       fetchRedditRSS(
         supabase,
-        planData?.subreddits ?? ['forhire', 'freelance_forhire', 'hireaprogrammer', 'smallbusiness', 'entrepreneur'],
+        planData?.subreddits ?? ['forhire', 'freelance', 'hireaprogrammer', 'DesignJobs', 'smallbusiness', 'entrepreneur'],
         filterPlan
       )
     );
@@ -80,6 +81,9 @@ export async function runWebModule(
   }
   if (isSourceEnabled('remotive')) {
     sources.push(() => fetchRemotive(supabase, filterPlan));
+  }
+  if (isSourceEnabled('producthunt')) {
+    sources.push(() => fetchProductHunt(supabase, filterPlan));
   }
 
   for (const fetchFn of sources) {

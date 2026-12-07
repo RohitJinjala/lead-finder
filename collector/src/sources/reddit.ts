@@ -157,6 +157,26 @@ async function fetchRedditRssUrl(url: string): Promise<RedditRSSItem[]> {
   return parseRedditRSS(xml);
 }
 
+const INVALID_SUBREDDIT_REMAPS: Record<string, string> = {
+  freelance_forhire: 'freelance',
+};
+
+export function normalizeSubreddits(subreddits: string[]): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of subreddits) {
+    const cleaned = raw.replace(/^r\//i, '').trim();
+    if (!cleaned) continue;
+    const mapped = INVALID_SUBREDDIT_REMAPS[cleaned.toLowerCase()] ?? cleaned;
+    const key = mapped.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push(mapped);
+    }
+  }
+  return normalized;
+}
+
 export async function fetchRedditRSS(
   supabase: SupabaseClient,
   subreddits: string[],
@@ -172,7 +192,7 @@ export async function fetchRedditRSS(
     error_message: null,
   };
 
-  const cleanSubs = subreddits.map((s) => s.replace(/^r\//i, '').trim()).filter(Boolean);
+  const cleanSubs = normalizeSubreddits(subreddits);
   const multiSub = cleanSubs.join('+');
   if (!multiSub) return result;
 
@@ -180,7 +200,7 @@ export async function fetchRedditRSS(
   let lastError: Error | null = null;
   let anySucceeded = false;
 
-  // 1. Try JSON feeds first (www -> old), falling back to RSS feeds if JSON unavailable
+  // 1. Try combined JSON feeds first (www -> old) for efficiency
   const jsonFeeds = [
     `https://www.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
     `https://old.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
@@ -196,20 +216,56 @@ export async function fetchRedditRSS(
       }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      await sleep(1000);
+      await sleep(500);
     }
   }
 
-  // 2. Also query small-business & freelance client intent search (best-effort)
+  // 2. If combined endpoint returned 404 (e.g. one bad subreddit) or failed, query each subreddit individually
+  if (!anySucceeded) {
+    for (const sub of cleanSubs) {
+      let subLoaded = false;
+      for (const host of ['www.reddit.com', 'old.reddit.com']) {
+        try {
+          const items = await fetchRedditJsonUrl(`https://${host}/r/${sub}/new.json?limit=50&raw_json=1`);
+          if (items !== null) {
+            anySucceeded = true;
+            subLoaded = true;
+            for (const it of items) collectedMap.set(it.link, it);
+            break;
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          if (lastError.message.includes('HTTP 404')) {
+            // Subreddit does not exist or is banned; skip to next subreddit instead of failing all
+            break;
+          }
+        }
+      }
+
+      if (!subLoaded && !(lastError?.message.includes('HTTP 404'))) {
+        try {
+          const items = await fetchRedditRssUrl(`https://www.reddit.com/r/${sub}/new.rss?limit=50`);
+          anySucceeded = true;
+          for (const it of items) collectedMap.set(it.link, it);
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+
+      await sleep(300);
+    }
+  }
+
+  // 3. Also query small-business & freelance client intent search (best-effort)
   if (anySucceeded) {
     const bizQuery = encodeURIComponent(
       '"need a website" OR "build a website" OR "website for my business" OR "need an app" OR "looking for a developer" OR "[hiring]"'
     );
     const searchSubs = Array.from(
-      new Set([...cleanSubs, 'smallbusiness', 'entrepreneur', 'freelance_forhire'])
+      new Set([...cleanSubs, 'smallbusiness', 'entrepreneur', 'freelance', 'forhire'])
     ).join('+');
     try {
-      await sleep(800);
+      await sleep(500);
       const searchItems = await fetchRedditJsonUrl(
         `https://www.reddit.com/r/${searchSubs}/search.json?q=${bizQuery}&restrict_sr=on&sort=new&t=week&limit=50&raw_json=1`
       );
@@ -221,7 +277,7 @@ export async function fetchRedditRSS(
     }
   }
 
-  // 3. Fallback to RSS feeds if JSON calls did not succeed
+  // 4. Final combined RSS fallback if all JSON & per-sub attempts failed
   if (!anySucceeded) {
     const rssUrls = [
       `https://www.reddit.com/r/${multiSub}/new.rss?limit=100`,

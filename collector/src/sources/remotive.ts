@@ -16,6 +16,7 @@ export interface RemotiveJob {
   title: string;
   description: string;
   publication_date: string;
+  job_type?: string;
   tags: string[];
 }
 
@@ -75,9 +76,18 @@ export async function fetchRemotive(
         continue;
       }
 
-      const body = formatHtmlToReadableText(job.description ?? '').slice(0, BODY_MAX);
+      if (filterPlan.freelanceOnly !== false && job.job_type?.toLowerCase() === 'full_time') {
+        result.skipped_filter++;
+        continue;
+      }
 
-      if (!passesKeywordFilter(job.title, body, filterPlan)) {
+      const body = formatHtmlToReadableText(job.description ?? '').slice(0, BODY_MAX);
+      const jobBoardPlan: FilterPlan = {
+        ...filterPlan,
+        requireFreelanceSignal: filterPlan.freelanceOnly !== false,
+      };
+
+      if (!passesKeywordFilter(job.title, body, jobBoardPlan)) {
         result.skipped_filter++;
         continue;
       }

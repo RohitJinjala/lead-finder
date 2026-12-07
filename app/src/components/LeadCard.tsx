@@ -10,6 +10,7 @@ import { resolveLeadContacts } from '../utils/leadContacts';
 interface LeadCardProps {
   lead: Lead;
   onRefresh: () => void;
+  onMutateLead?: ((id: string, patch: Partial<Lead>) => void) | undefined;
   selectable?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
@@ -91,6 +92,7 @@ function formatRelativeTime(dateStr: string): string {
 export function LeadCard({
   lead,
   onRefresh,
+  onMutateLead,
   selectable = false,
   selected = false,
   onToggleSelect,
@@ -119,12 +121,47 @@ export function LeadCard({
   const osmUrl = getOsmUrl(lead);
   const contacts = resolveLeadContacts(lead);
 
-  async function handleAction(newStatus: string, undoFn?: () => Promise<void>) {
+  function notifyMutation(
+    patch: Partial<Lead>,
+    toastMsg?: string,
+    undoFn?: () => Promise<void>
+  ) {
+    if (onMutateLead) {
+      onMutateLead(lead.id, patch);
+      if (toastMsg) {
+        showToast({
+          message: toastMsg,
+          type: 'success',
+          durationMs: undoFn ? 5000 : 2800,
+          actionLabel: undoFn ? 'Undo' : undefined,
+          onAction: undoFn ? () => { void undoFn(); } : undefined,
+        });
+      }
+      return;
+    }
+
+    if (undoFn && toastMsg) {
+      setUndoAction(() => undoFn);
+      setToastMessage(toastMsg);
+      setShowUndo(true);
+      const t = setTimeout(() => {
+        setShowUndo(false);
+        setUndoAction(null);
+        onRefresh();
+      }, 5000);
+      setUndoTimeout(t);
+    } else {
+      onRefresh();
+    }
+  }
+
+  async function handleAction(newStatus: Lead['status'], undoFn?: () => Promise<void>) {
     setActionLoading(true);
     try {
-      const updates: Record<string, unknown> = { status: newStatus };
+      const nowIso = new Date().toISOString();
+      const updates: Partial<Lead> = { status: newStatus };
       if (newStatus === 'contacted') {
-        updates.contacted_at = new Date().toISOString();
+        updates.contacted_at = nowIso;
       }
       const { error } = await supabase
         .from('leads')
@@ -136,19 +173,7 @@ export function LeadCard({
         return;
       }
 
-      if (undoFn) {
-        setUndoAction(() => undoFn);
-        setToastMessage(`Status changed to ${newStatus}`);
-        setShowUndo(true);
-        const t = setTimeout(() => {
-          setShowUndo(false);
-          setUndoAction(null);
-          onRefresh();
-        }, 5000);
-        setUndoTimeout(t);
-      } else {
-        onRefresh();
-      }
+      notifyMutation(updates, undoFn ? `Status changed to ${newStatus}` : undefined, undoFn);
     } finally {
       setActionLoading(false);
     }
@@ -183,13 +208,11 @@ export function LeadCard({
           onPress: () => void (async () => {
             setActionLoading(true);
             try {
+              const prevStatus = lead.status;
+              const prevReason = lead.reject_reason;
               await supabase.from('leads').update({ status: 'rejected', reject_reason: r }).eq('id', lead.id);
-              setToastMessage(`Rejected: ${r}`);
-              setShowUndo(true);
-              const t = setTimeout(() => { setShowUndo(false); onRefresh(); }, 5000);
-              setUndoTimeout(t);
-              setUndoAction(() => async () => {
-                await supabase.from('leads').update({ status: 'new', reject_reason: null }).eq('id', lead.id);
+              notifyMutation({ status: 'rejected', reject_reason: r }, `Rejected: ${r}`, async () => {
+                await supabase.from('leads').update({ status: prevStatus, reject_reason: prevReason }).eq('id', lead.id);
                 onRefresh();
               });
             } finally {
@@ -250,11 +273,7 @@ export function LeadCard({
 
               if (dealError) throw dealError;
 
-              setToastMessage(`Converted to Deal (${lead.lead_code})`);
-              setShowUndo(true);
-              const t = setTimeout(() => { setShowUndo(false); onRefresh(); }, 5000);
-              setUndoTimeout(t);
-              setUndoAction(() => async () => {
+              notifyMutation({ status: 'won' }, `Converted to Deal (${lead.lead_code})`, async () => {
                 await supabase.from('deals').delete().eq('lead_id', lead.id);
                 await supabase.from('leads').update({ status: lead.status }).eq('id', lead.id);
                 onRefresh();
@@ -283,9 +302,10 @@ export function LeadCard({
           onPress: () => void (async () => {
             setActionLoading(true);
             try {
+              const deletedAt = new Date().toISOString();
               const { error } = await supabase
                 .from('leads')
-                .update({ deleted_at: new Date().toISOString() })
+                .update({ deleted_at: deletedAt })
                 .eq('id', lead.id);
 
               if (error) {
@@ -293,15 +313,7 @@ export function LeadCard({
                 return;
               }
 
-              setToastMessage(`Moved ${lead.lead_code} to Trash`);
-              setShowUndo(true);
-              const t = setTimeout(() => {
-                setShowUndo(false);
-                setUndoAction(null);
-                onRefresh();
-              }, 5000);
-              setUndoTimeout(t);
-              setUndoAction(() => async () => {
+              notifyMutation({ deleted_at: deletedAt }, `Moved ${lead.lead_code} to Trash`, async () => {
                 await supabase.from('leads').update({ deleted_at: null }).eq('id', lead.id);
                 onRefresh();
               });
@@ -328,7 +340,7 @@ export function LeadCard({
         Alert.alert('Restore Failed', error.message);
         return;
       }
-      onRefresh();
+      notifyMutation({ deleted_at: null }, `Restored ${lead.lead_code}`);
     } finally {
       setActionLoading(false);
     }
@@ -345,7 +357,7 @@ export function LeadCard({
         targetIso = d.toISOString();
       }
       await supabase.from('leads').update({ follow_up_at: targetIso }).eq('id', lead.id);
-      onRefresh();
+      notifyMutation({ follow_up_at: targetIso });
     } finally {
       setActionLoading(false);
     }
@@ -501,8 +513,9 @@ export function LeadCard({
             <TouchableOpacity
               style={[styles.verifiedChip, lead.verified_no_website && styles.verifiedChipActive]}
               onPress={async () => {
-                await supabase.from('leads').update({ verified_no_website: !lead.verified_no_website }).eq('id', lead.id);
-                onRefresh();
+                const nextVerified = !lead.verified_no_website;
+                await supabase.from('leads').update({ verified_no_website: nextVerified }).eq('id', lead.id);
+                notifyMutation({ verified_no_website: nextVerified });
               }}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: lead.verified_no_website }}
@@ -788,6 +801,7 @@ export function LeadCard({
           visible={popupVisible}
           onClose={() => setPopupVisible(false)}
           onRefresh={onRefresh}
+          onMutateLead={onMutateLead}
         />
       )}
 

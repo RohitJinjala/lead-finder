@@ -8,6 +8,7 @@ export interface FilterPlan {
   keywords: string[];
   exclusions: string[];
   freelanceOnly?: boolean | undefined;
+  requireFreelanceSignal?: boolean | undefined;
 }
 
 const FREELANCER_SELF_AD_RE = /^\s*(?:\[\s*for[\s_-]*hire\s*\]|for[\s_-]*hire\s*[:\-–])/i;
@@ -24,7 +25,15 @@ const FULL_TIME_JOB_SIGNALS = [
   'paid time off',
   'annual salary',
   'base salary',
+  'competitive salary',
+  'compensation package',
+  'benefits package',
+  'stock options',
+  'equity package',
   'permanent position',
+  'permanent role',
+  'full-time employee',
+  'join our team',
   'on-site only',
   'relocation required',
 ];
@@ -34,6 +43,7 @@ const FREELANCE_CLIENT_SIGNALS = [
   'freelancer',
   'contractor',
   'contract',
+  'short-term',
   'project-based',
   'fixed price',
   'fixed-price',
@@ -45,9 +55,19 @@ const FREELANCE_CLIENT_SIGNALS = [
   'need an app',
   'build an app',
   'redesign',
-  '[hiring]',
+  'retainer',
+  'consulting',
+  'consultant',
+  '1099',
+  'b2b contract',
   'part-time',
+  'part time',
 ];
+
+export function hasExplicitFreelanceSignal(title: string, body: string): boolean {
+  const text = `${title}\n${body}`.toLowerCase();
+  return FREELANCE_CLIENT_SIGNALS.some((sig) => text.includes(sig));
+}
 
 /**
  * Returns false for freelancer self-promotion ads ("[For Hire]") or pure full-time
@@ -92,6 +112,11 @@ export function passesKeywordFilter(
 
   // Drop full-time salaried job posts & freelancer self-ads when freelanceOnly is enabled
   if (plan.freelanceOnly && !isFreelanceOpportunity(title, body)) {
+    return false;
+  }
+
+  // For job-board feeds, require explicit freelance / contract / project signals
+  if (plan.requireFreelanceSignal && !hasExplicitFreelanceSignal(title, body)) {
     return false;
   }
 

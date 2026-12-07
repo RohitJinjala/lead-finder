@@ -78,6 +78,29 @@ serve(async (req) => {
         status = 'invalid';
         message = String(e);
       }
+    } else if (name.toUpperCase() === 'GITHUB_PAT') {
+      try {
+        const ghRes = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${secretVal}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'LeadFinder-EdgeFunction',
+          },
+        });
+        if (ghRes.status === 401 || ghRes.status === 403) {
+          status = 'invalid';
+          message = `HTTP ${ghRes.status}: Invalid or expired GitHub token`;
+        } else if (!ghRes.ok) {
+          status = 'invalid';
+          message = `HTTP ${ghRes.status}: GitHub check failed`;
+        } else {
+          message = 'GitHub token verified';
+        }
+      } catch (e) {
+        status = 'invalid';
+        message = String(e);
+      }
     } else if (test_type === 'ai_model' && base_url && model_id) {
       // Test OpenAI-compatible endpoint with tiny 1-token prompt
       try {

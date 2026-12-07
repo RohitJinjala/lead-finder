@@ -25,6 +25,7 @@ interface LeadDetailModalProps {
   visible: boolean;
   onClose: () => void;
   onRefresh: () => void;
+  onMutateLead?: ((id: string, patch: Partial<Lead>) => void) | undefined;
 }
 
 const STATUS_HELP: Record<string, string> = {
@@ -53,7 +54,7 @@ function getScoreBadgeColor(score: number | null, colors: ReturnType<typeof useT
   return colors.score.low;
 }
 
-export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetailModalProps) {
+export function LeadDetailModal({ lead, visible, onClose, onRefresh, onMutateLead }: LeadDetailModalProps) {
   const { colors } = useTheme();
   const { showToast } = useToast();
   const [notes, setNotes] = useState(lead?.notes ?? '');
@@ -107,14 +108,18 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
     showToast({ message: 'Draft pitch line copied', type: 'success' });
   }
 
-  async function updateLeadStatus(updates: Record<string, unknown>, successMsg: string) {
+  async function updateLeadStatus(updates: Partial<Lead>, successMsg: string) {
     if (!lead) return;
     setActionLoading(true);
     try {
       const { error } = await supabase.from('leads').update(updates).eq('id', lead.id);
       if (error) throw error;
       showToast({ message: successMsg, type: 'success' });
-      onRefresh();
+      if (onMutateLead) {
+        onMutateLead(lead.id, updates);
+      } else {
+        onRefresh();
+      }
       onClose();
     } catch (err: unknown) {
       showToast({ message: getErrorMsg(err, 'Failed to update lead.'), type: 'error' });
@@ -139,7 +144,11 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
         message: targetIso ? `Follow-up set for ${targetIso.slice(0, 10)}` : 'Follow-up cleared',
         type: 'success',
       });
-      onRefresh();
+      if (onMutateLead) {
+        onMutateLead(lead.id, { follow_up_at: targetIso });
+      } else {
+        onRefresh();
+      }
     } catch (err: unknown) {
       showToast({ message: getErrorMsg(err, 'Failed to set follow-up.'), type: 'error' });
     } finally {
@@ -173,7 +182,11 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
       if (dealError) throw dealError;
 
       showToast({ message: `${lead.lead_code} moved to Live Deals`, type: 'success' });
-      onRefresh();
+      if (onMutateLead) {
+        onMutateLead(lead.id, { status: 'won' });
+      } else {
+        onRefresh();
+      }
       onClose();
     } catch (err: unknown) {
       showToast({ message: getErrorMsg(err, 'Failed to convert to deal.'), type: 'error' });
@@ -198,13 +211,18 @@ export function LeadDetailModal({ lead, visible, onClose, onRefresh }: LeadDetai
     if (!lead) return;
     setSavingNotes(true);
     try {
+      const nextNotes = notes.trim() || null;
       const { error } = await supabase
         .from('leads')
-        .update({ notes: notes.trim() || null })
+        .update({ notes: nextNotes })
         .eq('id', lead.id);
       if (error) throw error;
       showToast({ message: 'Lead notes saved', type: 'success' });
-      onRefresh();
+      if (onMutateLead) {
+        onMutateLead(lead.id, { notes: nextNotes });
+      } else {
+        onRefresh();
+      }
     } catch (err: unknown) {
       showToast({ message: getErrorMsg(err, 'Failed to save notes.'), type: 'error' });
     } finally {

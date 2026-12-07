@@ -38,6 +38,10 @@ export default function SecretsScreen() {
   // Google Maps (Places API)
   const [googlePlacesKey, setGooglePlacesKey] = useState('');
 
+  // GitHub Actions Manual Trigger
+  const [githubPat, setGithubPat] = useState('');
+  const [githubRepo, setGithubRepo] = useState('RohitJinjala/lead-finder');
+
   // Telegram Specific
   const [telegramBotToken, setTelegramBotToken] = useState('');
   const [telegramChatId, setTelegramChatId] = useState('');
@@ -235,6 +239,57 @@ export default function SecretsScreen() {
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save Google Places API key';
+      showToast(msg, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveGitHubTriggerConfig() {
+    const cleanPat = githubPat.trim();
+    const cleanRepo = githubRepo.trim() || 'RohitJinjala/lead-finder';
+    const hasSavedPat = secrets.some((s) => s.name === 'GITHUB_PAT');
+
+    if (!cleanPat && !hasSavedPat) {
+      showToast('Paste your GitHub Personal Access Token first.', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      if (cleanPat) {
+        const { error: patErr } = await supabase.functions.invoke('save-secret', {
+          body: {
+            name: 'GITHUB_PAT',
+            value: cleanPat,
+            kind: 'other',
+            module: null,
+          },
+        });
+        if (patErr) throw patErr;
+        setGithubPat('');
+      }
+
+      const { error: repoErr } = await supabase.functions.invoke('save-secret', {
+        body: {
+          name: 'GITHUB_REPO',
+          value: cleanRepo,
+          kind: 'other',
+          module: null,
+        },
+      });
+      if (repoErr) throw repoErr;
+
+      await fetchSecrets();
+      if (cleanPat) {
+        await supabase.functions.invoke('test-secret', {
+          body: { name: 'GITHUB_PAT' },
+        });
+        await fetchSecrets();
+      }
+      showToast('GitHub manual collector trigger saved!', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to save GitHub trigger config';
       showToast(msg, 'error');
     } finally {
       setLoading(false);
@@ -554,6 +609,49 @@ export default function SecretsScreen() {
           accessibilityLabel="Save and Test Google Maps Key"
         >
           <Text style={styles.saveButtonText}>Save &amp; Test Google Maps Key</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* GitHub Manual Collector Trigger Section */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Manual Collector Trigger (GitHub Actions)</Text>
+        <Text style={styles.hintText}>
+          Because GitHub free-tier cron delays scheduled runs, add a GitHub Personal Access Token (Fine-grained token with Actions: Read &amp; Write on your repo) to run the collector on demand from the app.
+        </Text>
+        <Text style={styles.formLabel}>
+          GitHub PAT{' '}
+          {secrets.some((s) => s.name === 'GITHUB_PAT')
+            ? `(Saved: ${secrets.find((s) => s.name === 'GITHUB_PAT')?.masked_preview})`
+            : '(Not set)'}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={githubPat}
+          onChangeText={setGithubPat}
+          placeholder="github_pat_... or ghp_..."
+          placeholderTextColor={colors.mutedForeground}
+          secureTextEntry
+          autoCapitalize="none"
+          accessibilityLabel="GitHub Personal Access Token"
+        />
+        <Text style={styles.formLabel}>GitHub Repository (owner/repo)</Text>
+        <TextInput
+          style={styles.input}
+          value={githubRepo}
+          onChangeText={setGithubRepo}
+          placeholder="RohitJinjala/lead-finder"
+          placeholderTextColor={colors.mutedForeground}
+          autoCapitalize="none"
+          accessibilityLabel="GitHub Repository"
+        />
+        <TouchableOpacity
+          style={styles.saveButton}
+          onPress={() => void handleSaveGitHubTriggerConfig()}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Save GitHub Trigger Config"
+        >
+          <Text style={styles.saveButtonText}>Save GitHub Trigger Config</Text>
         </TouchableOpacity>
       </View>
 

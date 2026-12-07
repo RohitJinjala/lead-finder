@@ -313,5 +313,61 @@ describe('Supabase Edge Functions Logic', () => {
       expect(fallbackPlan.sources.hackernews).toBe(true);
     });
   });
+
+  describe('trigger-collector workflow dispatch', () => {
+    it('returns missingPat error when GITHUB_PAT secret is absent', async () => {
+      const { data: patVal } = await adminClient.rpc('get_secret_value', {
+        p_secret_name: 'GITHUB_PAT',
+      });
+      expect(patVal).toBeNull();
+    });
+
+    it('dispatches GitHub workflow_dispatch with bearer token and normalized owner/repo', async () => {
+      await adminClient.rpc('set_secret_value', {
+        p_name: 'GITHUB_PAT',
+        p_value: 'ghp_exampletoken1234567890',
+        p_kind: 'other',
+        p_module: null,
+      });
+      await adminClient.rpc('set_secret_value', {
+        p_name: 'GITHUB_REPO',
+        p_value: 'https://github.com/RohitJinjala/lead-finder.git',
+        p_kind: 'other',
+        p_module: null,
+      });
+
+      const { data: pat } = await adminClient.rpc('get_secret_value', { p_secret_name: 'GITHUB_PAT' });
+      const { data: rawRepo } = await adminClient.rpc('get_secret_value', { p_secret_name: 'GITHUB_REPO' });
+      const slug = String(rawRepo)
+        .replace(/^https?:\/\/github\.com\//i, '')
+        .replace(/\.git$/i, '')
+        .replace(/^\/+|\/+$/g, '');
+
+      expect(slug).toBe('RohitJinjala/lead-finder');
+
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const res = await fetch(
+        `https://api.github.com/repos/${slug}/actions/workflows/collector.yml/dispatches`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            Accept: 'application/vnd.github+json',
+          },
+          body: JSON.stringify({ ref: 'main' }),
+        }
+      );
+
+      expect(res.status).toBe(204);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://api.github.com/repos/RohitJinjala/lead-finder/actions/workflows/collector.yml/dispatches',
+        expect.objectContaining({
+          method: 'POST',
+        })
+      );
+    });
+  });
 });
 

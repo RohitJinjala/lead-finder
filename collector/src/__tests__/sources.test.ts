@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { parseRedditRSS } from '../sources/reddit.js';
+import { parseRedditRSS, normalizeSubreddits } from '../sources/reddit.js';
 import { parseRSSItems as parseWWRItems } from '../sources/weworkremotely.js';
+import { parseProductHuntAtom } from '../sources/producthunt.js';
 import { makeWebDedupeKey } from '@lead-finder/shared';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -38,6 +39,12 @@ describe('Source Parsers and Normalization', () => {
       const items = parseRedditRSS(sampleXml);
       expect(items[0]?.title).toBe('<Urgent> React & Node "Pro"');
       expect(items[0]?.content).toBe("Need dev & designer 'fast'");
+    });
+    it('remaps invalid freelance_forhire subreddit and deduplicates clean names', () => {
+      expect(normalizeSubreddits(['r/forhire', 'freelance_forhire', 'freelance', 'forhire'])).toEqual([
+        'forhire',
+        'freelance',
+      ]);
     });
   });
 
@@ -95,6 +102,26 @@ describe('Source Parsers and Normalization', () => {
 
       const dedupeKey = makeWebDedupeKey(data.jobs[0].url);
       expect(dedupeKey).toBe('web:remotive.com/remote-jobs/software-dev/senior-full-stack-engineer-88001');
+    });
+  });
+
+  describe('Product Hunt Atom parser', () => {
+    it('parses Atom launch entries cleanly', () => {
+      const atomXml = `
+        <feed>
+          <entry>
+            <title>RoofFlow — CRM for roofing contractors</title>
+            <link rel="alternate" href="https://www.producthunt.com/posts/roofflow" />
+            <content type="html">&lt;p&gt;Need a React developer for mobile app v2.&lt;/p&gt;</content>
+            <published>2026-12-07T08:00:00Z</published>
+          </entry>
+        </feed>
+      `;
+      const entries = parseProductHuntAtom(atomXml);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.title).toBe('RoofFlow — CRM for roofing contractors');
+      expect(entries[0]?.link).toBe('https://www.producthunt.com/posts/roofflow');
+      expect(entries[0]?.description).toContain('React developer');
     });
   });
 });
