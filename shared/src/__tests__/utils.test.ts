@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskSecret, scrubSecrets, escapeTelegramMarkdown, escapeHtml, makeWebDedupeKey, makeMapsDedupeKey, formatHtmlToReadableText, isRecentDate, extractContactsAndSocials, mergeSocialLinks } from '../utils.js';
+import { maskSecret, scrubSecrets, escapeTelegramMarkdown, escapeHtml, makeWebDedupeKey, makeMapsDedupeKey, makeMapsSourceDedupeKey, formatHtmlToReadableText, isRecentDate, extractContactsAndSocials, mergeSocialLinks } from '../utils.js';
 
 describe('maskSecret', () => {
   it('shows first 4 and last 2 chars', () => {
@@ -55,6 +55,8 @@ describe('makeWebDedupeKey', () => {
 describe('makeMapsDedupeKey', () => {
   it('generates consistent key from OSM type and ID', () => {
     expect(makeMapsDedupeKey('node', '12345678')).toBe('maps:osm:node:12345678');
+    expect(makeMapsSourceDedupeKey('geoapify', 'abc-123')).toBe('maps:geoapify:abc-123');
+    expect(makeMapsSourceDedupeKey('Foursquare', 'fsq999')).toBe('maps:foursquare:fsq999');
   });
 });
 

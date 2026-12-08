@@ -161,6 +161,13 @@ export function makeGooglePlacesDedupeKey(placeId: string): string {
   return `maps:gplaces:${placeId}`;
 }
 
+/**
+ * Generates a dedupe key for a Maps lead from any third-party Places provider.
+ */
+export function makeMapsSourceDedupeKey(provider: string, externalId: string): string {
+  return `maps:${provider.toLowerCase()}:${externalId}`;
+}
+
 const SOCIAL_ONLY_HOSTS: Array<[string, string]> = [
   ['facebook.com', 'facebook'],
   ['fb.com', 'facebook'],

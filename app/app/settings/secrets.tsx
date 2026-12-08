@@ -35,8 +35,10 @@ export default function SecretsScreen() {
   const [secretModule, setSecretModule] = useState<'web' | 'maps' | 'both'>('web');
   const [showAddForm, setShowAddForm] = useState(false);
 
-  // Google Maps (Places API)
+  // Maps Verification & Discovery Keys
   const [googlePlacesKey, setGooglePlacesKey] = useState('');
+  const [geoapifyKey, setGeoapifyKey] = useState('');
+  const [foursquareKey, setFoursquareKey] = useState('');
 
   // GitHub Actions Manual Trigger
   const [githubPat, setGithubPat] = useState('');
@@ -203,10 +205,16 @@ export default function SecretsScreen() {
     }
   }
 
-  async function handleSaveGooglePlacesKey() {
-    const cleanKey = googlePlacesKey.trim();
+  async function saveAndTestMapsKey(opts: {
+    secretName: string;
+    keyValue: string;
+    testType: 'google_places' | 'geoapify' | 'foursquare';
+    label: string;
+    onClear: () => void;
+  }) {
+    const cleanKey = opts.keyValue.trim();
     if (!cleanKey) {
-      showToast('Paste your Google Places API key first.', 'error');
+      showToast(`Paste your ${opts.label} key first.`, 'error');
       return;
     }
 
@@ -214,7 +222,7 @@ export default function SecretsScreen() {
     try {
       const { error: saveErr } = await supabase.functions.invoke('save-secret', {
         body: {
-          name: 'GOOGLE_PLACES_API_KEY',
+          name: opts.secretName,
           value: cleanKey,
           kind: 'api_key',
           module: 'maps',
@@ -224,21 +232,23 @@ export default function SecretsScreen() {
 
       const { data, error: testErr } = await supabase.functions.invoke('test-secret', {
         body: {
-          name: 'GOOGLE_PLACES_API_KEY',
-          test_type: 'google_places',
+          name: opts.secretName,
+          test_type: opts.testType,
         },
       });
       if (testErr) throw testErr;
 
-      setGooglePlacesKey('');
+      opts.onClear();
       await fetchSecrets();
       const ok = data?.status === 'valid';
       showToast(
-        ok ? 'Google Maps API key saved & verified!' : `Saved, test status: ${data?.status ?? 'invalid'} (${data?.message ?? ''})`,
+        ok
+          ? `${opts.label} saved & verified!`
+          : `Saved, test status: ${data?.status ?? 'invalid'} (${data?.message ?? ''})`,
         ok ? 'success' : 'error'
       );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save Google Places API key';
+      const msg = err instanceof Error ? err.message : `Failed to save ${opts.label} key`;
       showToast(msg, 'error');
     } finally {
       setLoading(false);
@@ -579,17 +589,86 @@ export default function SecretsScreen() {
         )}
       </View>
 
-      {/* Google Maps (Places API) Section */}
+      {/* Maps Verification & Discovery Section */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Google Maps Verification (Places API)</Text>
+        <Text style={styles.sectionTitle}>Local Business &amp; Maps Sources</Text>
         <Text style={styles.hintText}>
-          Add an official Google Cloud Places API (New) key so the Maps collector checks businesses directly on Google Maps and automatically filters out companies that already have a website.
+          No Google Maps key? Use Geoapify (free 3,000/day, no card) and/or Foursquare (free 500 Pro calls/mo, no card) for higher accuracy, or rely on strict OpenStreetMap fallback (chains excluded, contact required).
         </Text>
+
         <Text style={styles.formLabel}>
-          Google Places API Key{' '}
+          Geoapify API Key (Free · No Card){' '}
+          {secrets.some((s) => s.name === 'GEOAPIFY_API_KEY')
+            ? `(Saved: ${secrets.find((s) => s.name === 'GEOAPIFY_API_KEY')?.masked_preview})`
+            : '(Not set)'}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={geoapifyKey}
+          onChangeText={setGeoapifyKey}
+          placeholder="Paste Geoapify API key..."
+          placeholderTextColor={colors.mutedForeground}
+          secureTextEntry
+          autoCapitalize="none"
+          accessibilityLabel="Geoapify API Key"
+        />
+        <TouchableOpacity
+          style={styles.saveButton}
+          onPress={() =>
+            void saveAndTestMapsKey({
+              secretName: 'GEOAPIFY_API_KEY',
+              keyValue: geoapifyKey,
+              testType: 'geoapify',
+              label: 'Geoapify API',
+              onClear: () => setGeoapifyKey(''),
+            })
+          }
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Save and Test Geoapify Key"
+        >
+          <Text style={styles.saveButtonText}>Save &amp; Test Geoapify Key</Text>
+        </TouchableOpacity>
+
+        <Text style={[styles.formLabel, { marginTop: 10 }]}>
+          Foursquare Places API Key (Free Tier · No Card){' '}
+          {secrets.some((s) => s.name === 'FOURSQUARE_API_KEY')
+            ? `(Saved: ${secrets.find((s) => s.name === 'FOURSQUARE_API_KEY')?.masked_preview})`
+            : '(Not set)'}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={foursquareKey}
+          onChangeText={setFoursquareKey}
+          placeholder="Paste Foursquare Places Service / API key..."
+          placeholderTextColor={colors.mutedForeground}
+          secureTextEntry
+          autoCapitalize="none"
+          accessibilityLabel="Foursquare Places API Key"
+        />
+        <TouchableOpacity
+          style={styles.saveButton}
+          onPress={() =>
+            void saveAndTestMapsKey({
+              secretName: 'FOURSQUARE_API_KEY',
+              keyValue: foursquareKey,
+              testType: 'foursquare',
+              label: 'Foursquare Places API',
+              onClear: () => setFoursquareKey(''),
+            })
+          }
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Save and Test Foursquare Key"
+        >
+          <Text style={styles.saveButtonText}>Save &amp; Test Foursquare Key</Text>
+        </TouchableOpacity>
+
+        <Text style={[styles.formLabel, { marginTop: 10 }]}>
+          Google Places API Key (Optional · Billing Account){' '}
           {secrets.some((s) => s.name === 'GOOGLE_PLACES_API_KEY')
             ? `(Saved: ${secrets.find((s) => s.name === 'GOOGLE_PLACES_API_KEY')?.masked_preview})`
-            : '(Not set — falling back to OpenStreetMap)'}
+            : '(Not set)'}
         </Text>
         <TextInput
           style={styles.input}
@@ -603,7 +682,15 @@ export default function SecretsScreen() {
         />
         <TouchableOpacity
           style={styles.saveButton}
-          onPress={() => void handleSaveGooglePlacesKey()}
+          onPress={() =>
+            void saveAndTestMapsKey({
+              secretName: 'GOOGLE_PLACES_API_KEY',
+              keyValue: googlePlacesKey,
+              testType: 'google_places',
+              label: 'Google Maps API',
+              onClear: () => setGooglePlacesKey(''),
+            })
+          }
           disabled={loading}
           accessibilityRole="button"
           accessibilityLabel="Save and Test Google Maps Key"

@@ -78,6 +78,58 @@ serve(async (req) => {
         status = 'invalid';
         message = String(e);
       }
+    } else if (test_type === 'geoapify' || name.toUpperCase() === 'GEOAPIFY_API_KEY') {
+      try {
+        const geoRes = await fetch(
+          `https://api.geoapify.com/v1/geocode/search?text=Austin&limit=1&apiKey=${encodeURIComponent(secretVal)}`
+        );
+        if (geoRes.status === 401 || geoRes.status === 403) {
+          status = 'invalid';
+          message = `HTTP ${geoRes.status}: Invalid Geoapify API key`;
+        } else if (geoRes.status === 429) {
+          status = 'rate_limited';
+          message = 'HTTP 429: Geoapify daily quota exceeded';
+        } else if (!geoRes.ok) {
+          status = 'invalid';
+          message = `HTTP ${geoRes.status}: Geoapify check failed`;
+        } else {
+          message = 'Geoapify API key verified';
+        }
+      } catch (e) {
+        status = 'invalid';
+        message = String(e);
+      }
+    } else if (test_type === 'foursquare' || name.toUpperCase() === 'FOURSQUARE_API_KEY') {
+      try {
+        const trimmed = secretVal.trim();
+        const authHeader = /^bearer\s+/i.test(trimmed) || trimmed.startsWith('fsq3')
+          ? trimmed
+          : `Bearer ${trimmed}`;
+        const fsqRes = await fetch(
+          'https://api.foursquare.com/v3/places/search?query=cafe&near=Austin%2C%20TX&limit=1',
+          {
+            headers: {
+              Authorization: authHeader,
+              Accept: 'application/json',
+            },
+          }
+        );
+        if (fsqRes.status === 401 || fsqRes.status === 403) {
+          status = 'invalid';
+          message = `HTTP ${fsqRes.status}: Invalid Foursquare API key`;
+        } else if (fsqRes.status === 429) {
+          status = 'rate_limited';
+          message = 'HTTP 429: Foursquare rate limit reached';
+        } else if (!fsqRes.ok) {
+          status = 'invalid';
+          message = `HTTP ${fsqRes.status}: Foursquare check failed`;
+        } else {
+          message = 'Foursquare API key verified';
+        }
+      } catch (e) {
+        status = 'invalid';
+        message = String(e);
+      }
     } else if (name.toUpperCase() === 'GITHUB_PAT') {
       try {
         const ghRes = await fetch('https://api.github.com/user', {

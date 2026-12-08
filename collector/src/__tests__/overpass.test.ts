@@ -167,6 +167,70 @@ describe('Overpass OSM Adapter', () => {
       expect(gymLead).toBeTruthy();
       expect(gymLead?.website_status).toBe('social_only');
     });
+
+    it('drops chain franchises, government facilities, and businesses with no phone or social links', async () => {
+      const mockElements = [
+        {
+          type: 'node',
+          id: 301,
+          tags: { name: 'Starbucks Coffee', amenity: 'cafe', brand: 'Starbucks', phone: '+1-555-1111' },
+        },
+        {
+          type: 'node',
+          id: 302,
+          tags: { name: 'Municipal Clinic', amenity: 'clinic', 'operator:type': 'government', phone: '+1-555-2222' },
+        },
+        {
+          type: 'node',
+          id: 303,
+          tags: { name: 'Mystery Shop', shop: 'bakery' }, // no phone and no social links
+        },
+        {
+          type: 'node',
+          id: 304,
+          tags: { name: 'Sunny Local Bakery', shop: 'bakery', phone: '+1-555-3333' },
+        },
+      ];
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ elements: mockElements }),
+      } as Response);
+
+      const insertedRows: Array<Record<string, unknown>> = [];
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'search_presets') {
+            return {
+              select: () => ({
+                order: () => ({
+                  limit: () => Promise.resolve({
+                    data: [{ id: 'preset-1', countries: ['US'], cities: ['Austin'], states: ['TX'], niches: ['shop:bakery'] }],
+                    error: null,
+                  }),
+                }),
+              }),
+              update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            };
+          }
+          if (table === 'leads') {
+            return {
+              select: () => ({ in: () => Promise.resolve({ data: [], error: null }) }),
+              insert: (row: Record<string, unknown>) => {
+                insertedRows.push(row);
+                return Promise.resolve({ error: null });
+              },
+            };
+          }
+          return {};
+        },
+      } as unknown as import('@supabase/supabase-js').SupabaseClient;
+
+      const result = await fetchOverpass(mockSupabase, 'plan-maps-1');
+      expect(result.inserted).toBe(1);
+      expect(insertedRows[0]?.business_name).toBe('Sunny Local Bakery');
+    });
   });
 });
 

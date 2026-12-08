@@ -8,6 +8,13 @@ import {
 } from '@lead-finder/shared';
 import { getExistingDedupeKeys } from '../deduper.js';
 import { verifyBusinessViaGooglePlaces } from './google-places.js';
+import {
+  buildWhatsappUrl,
+  hasReachableContact,
+  isEligibleIndependentBusiness,
+  loadActiveMapsPreset,
+  markPresetSearched,
+} from './maps-helpers.js';
 
 const USER_AGENT = 'LeadFinder/1.0 (personal tool; contact via GitHub)';
 const TIMEOUT_MS = 45_000;
@@ -129,59 +136,7 @@ export async function fetchOverpass(
   };
 
   try {
-    let preset: {
-      id: string;
-      countries: unknown;
-      states: unknown;
-      cities: unknown;
-      niches: unknown;
-    } | null = null;
-
-    // 1. Prefer explicitly chosen active_preset_id from the approved Maps search plan
-    if (_approvedPlanId) {
-      try {
-        const planTable = supabase.from('search_plans') as unknown as {
-          select?: (cols: string) => {
-            eq: (col: string, val: string) => {
-              maybeSingle: () => Promise<{ data?: { plan?: { active_preset_id?: string | null } } | null }>;
-            };
-          };
-        };
-        if (typeof planTable?.select === 'function') {
-          const { data: planRow } = await planTable
-            .select('plan')
-            .eq('id', _approvedPlanId)
-            .maybeSingle();
-          const chosenPresetId = planRow?.plan?.active_preset_id;
-          if (chosenPresetId) {
-            const presetTable = supabase.from('search_presets') as unknown as {
-              select?: (cols: string) => {
-                eq?: (col: string, val: string) => {
-                  maybeSingle: () => Promise<{ data?: typeof preset }>;
-                };
-              };
-            };
-            const q = presetTable?.select?.('id, countries, states, cities, niches');
-            if (q && typeof q.eq === 'function') {
-              const { data: chosen } = await q.eq('id', chosenPresetId).maybeSingle();
-              if (chosen) preset = chosen;
-            }
-          }
-        }
-      } catch {
-        // Fallback to rotation order
-      }
-    }
-
-    // 2. Fallback: pick least-recently-searched preset
-    if (!preset) {
-      const { data: presets } = await supabase
-        .from('search_presets')
-        .select('id, countries, states, cities, niches')
-        .order('last_searched_at', { ascending: true, nullsFirst: true })
-        .limit(1);
-      preset = presets?.[0] ?? null;
-    }
+    const preset = await loadActiveMapsPreset(supabase, _approvedPlanId);
 
     if (!preset) {
       result.error_message = 'No search presets configured';
@@ -260,6 +215,7 @@ out center tags 200;
       const tags = el.tags ?? {};
       const name = tags['name'];
       if (!name) return false;
+      if (!isEligibleIndependentBusiness(name, tags)) return false;
       return hasNoWebsite(tags) !== null;
     });
 
@@ -283,6 +239,11 @@ out center tags 200;
 
       let phone = extractPhone(tags);
       let socialLinks = extractSocialLinks(tags);
+      if (!googlePlacesApiKey && !hasReachableContact(phone, socialLinks)) {
+        result.skipped_filter++;
+        continue;
+      }
+
       const niche = inferNiche(tags);
       const lat = el.lat ?? el.center?.lat;
       const lon = el.lon ?? el.center?.lon;
@@ -317,9 +278,7 @@ out center tags 200;
         }
       }
 
-      const whatsappUrl = phone
-        ? `https://wa.me/${phone.replace(/[^0-9]/g, '')}`
-        : null;
+      const whatsappUrl = buildWhatsappUrl(phone);
 
       const body = [
         `Business: ${name}`,
@@ -370,10 +329,7 @@ out center tags 200;
       }
     }
 
-    await supabase
-      .from('search_presets')
-      .update({ last_searched_at: new Date().toISOString() })
-      .eq('id', preset.id);
+    await markPresetSearched(supabase, preset.id);
 
   } catch (err) {
     result.errors++;
