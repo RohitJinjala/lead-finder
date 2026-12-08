@@ -10,6 +10,7 @@ import {
 import { passesKeywordFilter, type FilterPlan } from '../keyword-filter.js';
 import { getExistingDedupeKeys } from '../deduper.js';
 import { enrichLeadContacts } from '../enrichment.js';
+import { getSecret } from '../secrets.js';
 
 // Reddit API rules recommend a descriptive non-browser User-Agent to avoid 429/403 blocks
 const USER_AGENT = 'web:lead-finder:v1.0.0 (by /u/lead_finder_client)';
@@ -40,6 +41,53 @@ interface RedditJsonResponse {
   data?: {
     children?: RedditJsonChild[];
   };
+}
+
+interface ArchivePost {
+  id?: string;
+  title?: string;
+  selftext?: string;
+  permalink?: string;
+  full_link?: string;
+  url?: string;
+  subreddit?: string;
+  created_utc?: number;
+}
+
+interface ArchiveResponse {
+  data?: ArchivePost[];
+}
+
+export function parseArchivePosts(json: ArchiveResponse | ArchivePost[], fallbackSub?: string): RedditRSSItem[] | null {
+  const rows = Array.isArray(json) ? json : json?.data;
+  if (!Array.isArray(rows)) return null;
+
+  const items: RedditRSSItem[] = [];
+  for (const row of rows) {
+    if (!row?.title) continue;
+    let link = row.full_link || '';
+    if (!link && row.permalink) {
+      link = row.permalink.startsWith('http')
+        ? row.permalink
+        : `https://www.reddit.com${row.permalink}`;
+    }
+    if (!link && row.id) {
+      const sub = row.subreddit || fallbackSub || 'forhire';
+      link = `https://www.reddit.com/r/${sub}/comments/${row.id}/`;
+    }
+    if (!link) continue;
+
+    const cleanedBody = formatHtmlToReadableText(row.selftext ?? '').slice(0, BODY_MAX);
+    const pubDate = row.created_utc ? new Date(row.created_utc * 1000).toISOString() : '';
+
+    items.push({
+      title: decodeHtmlEntities(row.title),
+      link,
+      content: cleanedBody,
+      pubDate,
+    });
+  }
+  return items;
 }
 
 export function parseRedditRSS(xml: string): RedditRSSItem[] {
@@ -114,15 +162,19 @@ function decodeHtmlEntities(text: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
-async function fetchRedditJsonUrl(url: string): Promise<RedditRSSItem[] | null> {
+async function fetchRedditJsonUrl(url: string, bearerToken?: string): Promise<RedditRSSItem[] | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
+    const headers: Record<string, string> = {
+      'User-Agent': USER_AGENT,
+      Accept: 'application/json',
+    };
+    if (bearerToken) {
+      headers['Authorization'] = `Bearer ${bearerToken}`;
+    }
     const response = await fetch(url, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/json',
-      },
+      headers,
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -135,7 +187,67 @@ async function fetchRedditJsonUrl(url: string): Promise<RedditRSSItem[] | null> 
   }
 }
 
+async function fetchRedditOAuthToken(supabase: SupabaseClient): Promise<string | null> {
+  try {
+    const clientId = await getSecret(supabase, 'REDDIT_CLIENT_ID');
+    const clientSecret = await getSecret(supabase, 'REDDIT_CLIENT_SECRET');
+    if (!clientId || !clientSecret) return null;
+
+    const creds = Buffer.from(`${clientId.trim()}:${clientSecret.trim()}`).toString('base64');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch('https://www.reddit.com/api/v1/access_token', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${creds}`,
+          'User-Agent': USER_AGENT,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: 'grant_type=client_credentials',
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { access_token?: string };
+      return data.access_token ?? null;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function fetchArchiveSubreddit(sub: string): Promise<RedditRSSItem[] | null> {
+  const endpoints = [
+    `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(sub)}&sort=desc&limit=50`,
+    `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}&size=50&sort=desc&sort_type=created_utc`,
+  ];
+
+  for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as ArchiveResponse | ArchivePost[];
+      const parsed = parseArchivePosts(json, sub);
+      if (parsed !== null) return parsed;
+    } catch {
+      // Try next archive endpoint
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
 async function fetchRedditRssUrl(url: string): Promise<RedditRSSItem[]> {
+  let fatalStatus: number | null = null;
   const xml = await withRetry(async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -147,13 +259,20 @@ async function fetchRedditRssUrl(url: string): Promise<RedditRSSItem[]> {
         },
         signal: controller.signal,
       });
+      if (response.status === 403 || response.status === 404) {
+        fatalStatus = response.status;
+        return '';
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.text();
     } finally {
       clearTimeout(timer);
     }
-  }, { maxAttempts: 2, baseDelayMs: 2500 });
+  }, { maxAttempts: 2, baseDelayMs: 800 });
 
+  if (fatalStatus) {
+    throw new Error(`HTTP ${fatalStatus}`);
+  }
   return parseRedditRSS(xml);
 }
 
@@ -200,84 +319,46 @@ export async function fetchRedditRSS(
   let lastError: Error | null = null;
   let anySucceeded = false;
 
-  // 1. Try combined JSON feeds first (www -> old) for efficiency
-  const jsonFeeds = [
-    `https://www.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
-    `https://old.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
-  ];
-
-  for (const url of jsonFeeds) {
+  // 1. Prefer official Reddit OAuth API when REDDIT_CLIENT_ID + REDDIT_CLIENT_SECRET are set
+  const oauthToken = await fetchRedditOAuthToken(supabase);
+  if (oauthToken) {
     try {
-      const items = await fetchRedditJsonUrl(url);
-      if (items !== null) {
+      const oauthItems = await fetchRedditJsonUrl(
+        `https://oauth.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
+        oauthToken
+      );
+      if (oauthItems !== null) {
         anySucceeded = true;
-        for (const it of items) collectedMap.set(it.link, it);
-        break;
+        for (const it of oauthItems) collectedMap.set(it.link, it);
       }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      await sleep(150);
     }
   }
 
-  // 2. If combined endpoint returned 404 (e.g. one bad subreddit) or failed, query each subreddit individually
+  // 2. Try direct Reddit JSON feeds (www -> old)
   if (!anySucceeded) {
-    for (const sub of cleanSubs) {
-      let subLoaded = false;
-      for (const host of ['www.reddit.com', 'old.reddit.com']) {
-        try {
-          const items = await fetchRedditJsonUrl(`https://${host}/r/${sub}/new.json?limit=50&raw_json=1`);
-          if (items !== null) {
-            anySucceeded = true;
-            subLoaded = true;
-            for (const it of items) collectedMap.set(it.link, it);
-            break;
-          }
-        } catch (err) {
-          lastError = err instanceof Error ? err : new Error(String(err));
-          if (lastError.message.includes('HTTP 404')) {
-            // Subreddit does not exist or is banned; skip to next subreddit instead of failing all
-            break;
-          }
-        }
-      }
+    const jsonFeeds = [
+      `https://www.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
+      `https://old.reddit.com/r/${multiSub}/new.json?limit=100&raw_json=1`,
+    ];
 
-      if (!subLoaded && !(lastError?.message.includes('HTTP 404'))) {
-        try {
-          const items = await fetchRedditRssUrl(`https://www.reddit.com/r/${sub}/new.rss?limit=50`);
+    for (const url of jsonFeeds) {
+      try {
+        const items = await fetchRedditJsonUrl(url);
+        if (items !== null) {
           anySucceeded = true;
           for (const it of items) collectedMap.set(it.link, it);
-        } catch (err) {
-          lastError = err instanceof Error ? err : new Error(String(err));
+          break;
         }
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        await sleep(150);
       }
-
-      await sleep(300);
     }
   }
 
-  // 3. Also query small-business & freelance client intent search (best-effort)
-  if (anySucceeded) {
-    const bizQuery = encodeURIComponent(
-      '"need a website" OR "build a website" OR "website for my business" OR "need an app" OR "looking for a developer" OR "[hiring]"'
-    );
-    const searchSubs = Array.from(
-      new Set([...cleanSubs, 'smallbusiness', 'entrepreneur', 'freelance', 'forhire'])
-    ).join('+');
-    try {
-      await sleep(500);
-      const searchItems = await fetchRedditJsonUrl(
-        `https://www.reddit.com/r/${searchSubs}/search.json?q=${bizQuery}&restrict_sr=on&sort=new&t=week&limit=50&raw_json=1`
-      );
-      if (searchItems) {
-        for (const it of searchItems) collectedMap.set(it.link, it);
-      }
-    } catch {
-      // Non-fatal: primary subreddit listing already succeeded
-    }
-  }
-
-  // 4. Final combined RSS fallback if all JSON & per-sub attempts failed
+  // 3. Try combined RSS feeds if direct JSON failed
   if (!anySucceeded) {
     const rssUrls = [
       `https://www.reddit.com/r/${multiSub}/new.rss?limit=100`,
@@ -292,6 +373,57 @@ export async function fetchRedditRSS(
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
       }
+    }
+  }
+
+  // 4. If combined endpoints returned 404/403 (e.g. cloud IP block on reddit.com), query open Reddit archives (Arctic Shift / PullPush) + per-sub fallback
+  if (!anySucceeded) {
+    for (let idx = 0; idx < cleanSubs.length; idx++) {
+      const sub = cleanSubs[idx]!;
+      let subLoaded = false;
+
+      const archiveItems = await fetchArchiveSubreddit(sub);
+      if (archiveItems !== null) {
+        anySucceeded = true;
+        subLoaded = true;
+        for (const it of archiveItems) collectedMap.set(it.link, it);
+      }
+
+      if (!subLoaded) {
+        try {
+          const rssItems = await fetchRedditRssUrl(`https://www.reddit.com/r/${sub}/new.rss?limit=50`);
+          anySucceeded = true;
+          for (const it of rssItems) collectedMap.set(it.link, it);
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+
+      if (idx < cleanSubs.length - 1) {
+        await sleep(150);
+      }
+    }
+  }
+
+  // 5. Query small-business & freelance client intent search (best-effort)
+  if (anySucceeded) {
+    const bizQuery = encodeURIComponent(
+      '"need a website" OR "build a website" OR "website for my business" OR "need an app" OR "looking for a developer" OR "[hiring]"'
+    );
+    const searchSubs = Array.from(
+      new Set([...cleanSubs, 'smallbusiness', 'entrepreneur', 'freelance', 'forhire'])
+    ).join('+');
+    try {
+      const searchHost = oauthToken ? 'oauth.reddit.com' : 'www.reddit.com';
+      const searchItems = await fetchRedditJsonUrl(
+        `https://${searchHost}/r/${searchSubs}/search.json?q=${bizQuery}&restrict_sr=on&sort=new&t=week&limit=50&raw_json=1`,
+        oauthToken ?? undefined
+      );
+      if (searchItems) {
+        for (const it of searchItems) collectedMap.set(it.link, it);
+      }
+    } catch {
+      // Non-fatal: primary subreddit listing already succeeded
     }
   }
 

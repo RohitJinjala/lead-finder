@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { parseRedditRSS, normalizeSubreddits } from '../sources/reddit.js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { parseRedditRSS, normalizeSubreddits, parseArchivePosts, fetchRedditRSS } from '../sources/reddit.js';
 import { parseRSSItems as parseWWRItems } from '../sources/weworkremotely.js';
 import { parseProductHuntAtom } from '../sources/producthunt.js';
 import { parseMastodonStatuses } from '../sources/mastodon.js';
@@ -50,6 +51,87 @@ describe('Source Parsers and Normalization', () => {
         'forhire',
         'freelance',
       ]);
+    });
+
+    it('parses Arctic Shift and PullPush archive Reddit submissions cleanly', () => {
+      const recentEpoch = Math.floor((Date.now() - 3600_000) / 1000);
+      const items = parseArchivePosts(
+        {
+          data: [
+            {
+              id: 'abc99',
+              title: '[Hiring] Freelance React Native MVP ($2000)',
+              selftext: 'Looking for an experienced contractor.',
+              permalink: '/r/forhire/comments/abc99/hiring_rn/',
+              subreddit: 'forhire',
+              created_utc: recentEpoch,
+            },
+          ],
+        },
+        'forhire'
+      );
+      expect(items).toHaveLength(1);
+      expect(items?.[0]?.link).toBe('https://www.reddit.com/r/forhire/comments/abc99/hiring_rn/');
+      expect(items?.[0]?.content).toContain('experienced contractor');
+    });
+
+    it('falls back to Arctic Shift / PullPush archive when direct reddit.com returns HTTP 404', async () => {
+      vi.restoreAllMocks();
+      const recentEpoch = Math.floor((Date.now() - 3600_000) / 1000);
+      globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('arctic-shift.photon-reddit.com')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              data: [
+                {
+                  id: 'arch1',
+                  title: '[Hiring] Build React Website for My Bakery',
+                  selftext: 'Need freelance website developer budget $1200.',
+                  permalink: '/r/forhire/comments/arch1/bakery_site/',
+                  subreddit: 'forhire',
+                  created_utc: recentEpoch,
+                },
+              ],
+            }),
+          } as Response;
+        }
+        return {
+          ok: false,
+          status: 404,
+          text: async () => 'Not Found',
+          json: async () => ({}),
+        } as Response;
+      });
+
+      const insertedRows: Array<Record<string, unknown>> = [];
+      const mockSupabase = {
+        rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
+        from: (table: string) => {
+          if (table === 'leads') {
+            return {
+              select: () => ({ in: () => Promise.resolve({ data: [], error: null }) }),
+              insert: (row: Record<string, unknown>) => {
+                insertedRows.push(row);
+                return Promise.resolve({ error: null });
+              },
+            };
+          }
+          return {};
+        },
+      } as unknown as SupabaseClient;
+
+      const res = await fetchRedditRSS(mockSupabase, ['forhire'], {
+        keywords: ['react', 'website'],
+        exclusions: [],
+        freelanceOnly: true,
+      });
+
+      expect(res.errors).toBe(0);
+      expect(res.error_message).toBeNull();
+      expect(res.inserted).toBe(1);
+      expect(insertedRows[0]?.source).toBe('reddit:r/forhire');
     });
   });
 

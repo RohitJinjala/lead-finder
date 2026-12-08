@@ -40,6 +40,10 @@ export default function SecretsScreen() {
   const [geoapifyKey, setGeoapifyKey] = useState('');
   const [foursquareKey, setFoursquareKey] = useState('');
 
+  // Optional Reddit OAuth
+  const [redditClientId, setRedditClientId] = useState('');
+  const [redditClientSecret, setRedditClientSecret] = useState('');
+
   // GitHub Actions Manual Trigger
   const [githubPat, setGithubPat] = useState('');
   const [githubRepo, setGithubRepo] = useState('RohitJinjala/lead-finder');
@@ -249,6 +253,38 @@ export default function SecretsScreen() {
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : `Failed to save ${opts.label} key`;
+      showToast(msg, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveRedditOAuth() {
+    const cleanId = redditClientId.trim();
+    const cleanSecret = redditClientSecret.trim();
+    if (!cleanId || !cleanSecret) {
+      showToast('Enter both Reddit Client ID and Client Secret.', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { error: idErr } = await supabase.functions.invoke('save-secret', {
+        body: { name: 'REDDIT_CLIENT_ID', value: cleanId, kind: 'other', module: 'web' },
+      });
+      if (idErr) throw idErr;
+
+      const { error: secErr } = await supabase.functions.invoke('save-secret', {
+        body: { name: 'REDDIT_CLIENT_SECRET', value: cleanSecret, kind: 'other', module: 'web' },
+      });
+      if (secErr) throw secErr;
+
+      setRedditClientId('');
+      setRedditClientSecret('');
+      await fetchSecrets();
+      showToast('Reddit OAuth credentials saved!', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to save Reddit credentials';
       showToast(msg, 'error');
     } finally {
       setLoading(false);
@@ -696,6 +732,54 @@ export default function SecretsScreen() {
           accessibilityLabel="Save and Test Google Maps Key"
         >
           <Text style={styles.saveButtonText}>Save &amp; Test Google Maps Key</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Optional Reddit OAuth Section */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Reddit Official API (Optional OAuth)</Text>
+        <Text style={styles.hintText}>
+          Reddit blocks unauthenticated datacenter requests on GitHub Actions with HTTP 404. The collector automatically falls back to open Reddit archive indices, or you can add official Reddit OAuth script credentials for direct live feeds.
+        </Text>
+        <Text style={styles.formLabel}>
+          Reddit Client ID{' '}
+          {secrets.some((s) => s.name === 'REDDIT_CLIENT_ID')
+            ? `(Saved: ${secrets.find((s) => s.name === 'REDDIT_CLIENT_ID')?.masked_preview})`
+            : '(Not set)'}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={redditClientId}
+          onChangeText={setRedditClientId}
+          placeholder="Paste Reddit app Client ID"
+          placeholderTextColor={colors.mutedForeground}
+          autoCapitalize="none"
+          accessibilityLabel="Reddit Client ID"
+        />
+        <Text style={styles.formLabel}>
+          Reddit Client Secret{' '}
+          {secrets.some((s) => s.name === 'REDDIT_CLIENT_SECRET')
+            ? `(Saved: ${secrets.find((s) => s.name === 'REDDIT_CLIENT_SECRET')?.masked_preview})`
+            : '(Not set)'}
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={redditClientSecret}
+          onChangeText={setRedditClientSecret}
+          placeholder="Paste Reddit app Client Secret"
+          placeholderTextColor={colors.mutedForeground}
+          secureTextEntry
+          autoCapitalize="none"
+          accessibilityLabel="Reddit Client Secret"
+        />
+        <TouchableOpacity
+          style={styles.saveButton}
+          onPress={() => void handleSaveRedditOAuth()}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Save Reddit OAuth Credentials"
+        >
+          <Text style={styles.saveButtonText}>Save Reddit OAuth Credentials</Text>
         </TouchableOpacity>
       </View>
 
